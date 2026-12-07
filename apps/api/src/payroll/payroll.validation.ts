@@ -60,6 +60,22 @@ export const updatePayrollStatusSchema = z.object({
   remarks: z.string().max(500).optional(),
 });
 
+export const updatePayrollDraftSchema = z.object({
+  basicSalary: z.number().min(0).optional(),
+  hra: z.number().min(0).optional(),
+  conveyance: z.number().min(0).optional(),
+  medical: z.number().min(0).optional(),
+  special: z.number().min(0).optional(),
+  otherAllowances: z.number().min(0).optional(),
+  pfDeduction: z.number().min(0).optional(),
+  ptDeduction: z.number().min(0).optional(),
+  tdsDeduction: z.number().min(0).optional(),
+  unpaidLeaveDeduction: z.number().min(0).optional(),
+  otherDeductions: z.number().min(0).optional(),
+  paymentMethod: z.string().optional(),
+  remarks: z.string().max(500).optional(),
+});
+
 export const listSalaryStructuresQuerySchema = z.object({
   search: z.string().optional(),
   departmentId: z.string().uuid().optional(),
@@ -84,6 +100,7 @@ export type UpdateSalaryStructureInput = z.infer<typeof updateSalaryStructureSch
 export type PreviewPayrollQuery = z.infer<typeof previewPayrollQuerySchema>;
 export type ProcessPayrollInput = z.infer<typeof processPayrollSchema>;
 export type UpdatePayrollStatusInput = z.infer<typeof updatePayrollStatusSchema>;
+export type UpdatePayrollDraftInput = z.infer<typeof updatePayrollDraftSchema>;
 export type ListSalaryStructuresQuery = z.infer<typeof listSalaryStructuresQuerySchema>;
 export type ListPayrollsQuery = z.infer<typeof listPayrollsQuerySchema>;
 

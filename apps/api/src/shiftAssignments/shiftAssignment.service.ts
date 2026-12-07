@@ -5,14 +5,44 @@ import type {
   UpdateShiftAssignmentInput,
   ListShiftAssignmentsQuery,
 } from "./shiftAssignment.validation.js";
+import {
+  type ScopeContext,
+  getScopedEmployeeIdFilter,
+  canAccessEmployeeRecord,
+} from "../permissions/scope.js";
+
+function httpError(message: string, statusCode: number, code?: string) {
+  const err = new Error(message) as Error & { statusCode: number; code?: string };
+  err.statusCode = statusCode;
+  if (code) err.code = code;
+  return err;
+}
 
 export class ShiftAssignmentService {
   /**
-   * List shift assignments for a company.
+   * List shift assignments for a company, scoped to user's organizational permissions.
    */
-  static async listAssignments(companyId: string, query: ListShiftAssignmentsQuery) {
+  static async listAssignments(
+    companyId: string,
+    query: ListShiftAssignmentsQuery,
+    scopeCtx: ScopeContext
+  ) {
+    const allowedIds = await getScopedEmployeeIdFilter(scopeCtx, { includeSelf: true });
+
+    if (query.employeeId && allowedIds !== null && !allowedIds.includes(query.employeeId)) {
+      throw httpError(
+        "Forbidden: You are not authorized to view shift assignments for this employee.",
+        403,
+        "FORBIDDEN"
+      );
+    }
+
     const where: Record<string, unknown> = { companyId };
-    if (query.employeeId) where.employeeId = query.employeeId;
+    if (query.employeeId) {
+      where.employeeId = query.employeeId;
+    } else if (allowedIds !== null) {
+      where.employeeId = { in: allowedIds };
+    }
     if (query.shiftId) where.shiftId = query.shiftId;
 
     return prisma.shiftAssignment.findMany({
@@ -40,7 +70,7 @@ export class ShiftAssignmentService {
   static async getEmployeeCurrentShift(companyId: string, employeeId: string) {
     const now = new Date();
 
-    const assignment = await prisma.shiftAssignment.findFirst({
+    return prisma.shiftAssignment.findFirst({
       where: {
         companyId,
         employeeId,
@@ -52,66 +82,59 @@ export class ShiftAssignmentService {
       },
       orderBy: { effectiveFrom: "desc" },
     });
-
-    return assignment;
   }
 
   /**
-   * Assign an employee to a shift with conflict validation and transaction safety.
+   * Assign an employee to a shift with scope check, conflict validation, and transaction safety.
    */
   static async createAssignment(
     companyId: string,
     input: CreateShiftAssignmentInput,
-    assignedByUserId: string
+    assignedByUserId: string,
+    scopeCtx: ScopeContext
   ) {
-    // 1. Verify Employee exists in company and is ACTIVE
     const employee = await prisma.employee.findFirst({
       where: { id: input.employeeId, companyId },
     });
 
     if (!employee) {
-      const err = new Error("Employee not found in company.");
-      (err as unknown as { statusCode: number; code: string }).statusCode = 404;
-      (err as NodeJS.ErrnoException).code = "NOT_FOUND";
-      throw err;
+      throw httpError("Employee not found in company.", 404, "NOT_FOUND");
+    }
+
+    if (scopeCtx.scope !== "COMPANY") {
+      const allowed = await canAccessEmployeeRecord(scopeCtx, input.employeeId);
+      if (!allowed) {
+        throw httpError(
+          "Forbidden: You can only assign shifts to employees within your authorized scope.",
+          403,
+          "FORBIDDEN"
+        );
+      }
     }
 
     if (employee.status !== EmploymentStatus.ACTIVE) {
-      const err = new Error("Cannot assign shift to an inactive employee.");
-      (err as unknown as { statusCode: number; code: string }).statusCode = 409;
-      (err as NodeJS.ErrnoException).code = "CONFLICT";
-      throw err;
+      throw httpError("Cannot assign shift to an inactive employee.", 409, "CONFLICT");
     }
 
-    // 2. Verify Shift exists in company and is ACTIVE
     const shift = await prisma.shift.findFirst({
       where: { id: input.shiftId, companyId },
     });
 
     if (!shift) {
-      const err = new Error("Shift not found in company.");
-      (err as unknown as { statusCode: number; code: string }).statusCode = 404;
-      (err as NodeJS.ErrnoException).code = "NOT_FOUND";
-      throw err;
+      throw httpError("Shift not found in company.", 404, "NOT_FOUND");
     }
 
     if (shift.status !== UserStatus.ACTIVE) {
-      const err = new Error("Cannot assign employee to an inactive shift.");
-      (err as unknown as { statusCode: number; code: string }).statusCode = 409;
-      (err as NodeJS.ErrnoException).code = "CONFLICT";
-      throw err;
+      throw httpError("Cannot assign employee to an inactive shift.", 409, "CONFLICT");
     }
 
     const effectiveFromDate = new Date(input.effectiveFrom);
     const effectiveToDate = input.effectiveTo ? new Date(input.effectiveTo) : null;
 
     if (effectiveToDate && effectiveToDate < effectiveFromDate) {
-      const err = new Error("effectiveTo date cannot be earlier than effectiveFrom date.");
-      (err as unknown as { statusCode: number; code: string }).statusCode = 400;
-      throw err;
+      throw httpError("effectiveTo date cannot be earlier than effectiveFrom date.", 400);
     }
 
-    // 3. Conflict Validation: Check for overlapping assignments for this employee
     const existingAssignments = await prisma.shiftAssignment.findMany({
       where: {
         companyId,
@@ -122,22 +145,15 @@ export class ShiftAssignmentService {
     for (const existing of existingAssignments) {
       const exStart = existing.effectiveFrom;
       const exEnd = existing.effectiveTo;
-
-      // Overlap condition:
-      // (exEnd is null OR exEnd >= newStart) AND (newEnd is null OR exStart <= newEnd)
       const overlaps =
         (exEnd === null || exEnd >= effectiveFromDate) &&
         (effectiveToDate === null || exStart <= effectiveToDate);
 
       if (overlaps) {
-        const err = new Error("Employee already has an overlapping active shift assignment.");
-        (err as unknown as { statusCode: number; code: string }).statusCode = 409;
-        (err as NodeJS.ErrnoException).code = "CONFLICT";
-        throw err;
+        throw httpError("Employee already has an overlapping active shift assignment.", 409, "CONFLICT");
       }
     }
 
-    // 4. Create assignment
     return prisma.shiftAssignment.create({
       data: {
         companyId,
@@ -157,22 +173,31 @@ export class ShiftAssignmentService {
   }
 
   /**
-   * Update shift assignment effective dates.
+   * Update shift assignment effective dates with scope check.
    */
   static async updateAssignment(
     companyId: string,
     assignmentId: string,
-    input: UpdateShiftAssignmentInput
+    input: UpdateShiftAssignmentInput,
+    scopeCtx: ScopeContext
   ) {
     const existing = await prisma.shiftAssignment.findFirst({
       where: { id: assignmentId, companyId },
     });
 
     if (!existing) {
-      const err = new Error("Shift assignment not found.");
-      (err as unknown as { statusCode: number; code: string }).statusCode = 404;
-      (err as NodeJS.ErrnoException).code = "NOT_FOUND";
-      throw err;
+      throw httpError("Shift assignment not found.", 404, "NOT_FOUND");
+    }
+
+    if (scopeCtx.scope !== "COMPANY") {
+      const allowed = await canAccessEmployeeRecord(scopeCtx, existing.employeeId);
+      if (!allowed) {
+        throw httpError(
+          "Forbidden: You can only modify shift assignments within your authorized scope.",
+          403,
+          "FORBIDDEN"
+        );
+      }
     }
 
     const effectiveToDate =
@@ -183,9 +208,7 @@ export class ShiftAssignmentService {
         : existing.effectiveTo;
 
     if (effectiveToDate && effectiveToDate < existing.effectiveFrom) {
-      const err = new Error("effectiveTo date cannot be earlier than effectiveFrom date.");
-      (err as unknown as { statusCode: number; code: string }).statusCode = 400;
-      throw err;
+      throw httpError("effectiveTo date cannot be earlier than effectiveFrom date.", 400);
     }
 
     return prisma.shiftAssignment.update({

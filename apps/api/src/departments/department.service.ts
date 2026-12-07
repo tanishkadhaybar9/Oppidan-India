@@ -1,20 +1,32 @@
 import { prisma } from "../lib/prisma.js";
 import { UserStatus } from "../generated/prisma/client.js";
 import type { CreateDepartmentInput, UpdateDepartmentInput } from "./department.validation.js";
+import type { ScopeContext } from "../permissions/scope.js";
 
 export class DepartmentService {
   /**
-   * List all departments for a given company.
+   * List departments for a given company, scoped to managed departments for DEPARTMENT_MANAGER.
    */
-  static async listDepartments(companyId: string, status?: UserStatus) {
-    const where: { companyId: string; status?: UserStatus } = { companyId };
+  static async listDepartments(
+    companyId: string,
+    status?: UserStatus,
+    scopeCtx?: ScopeContext
+  ) {
+    const where: Record<string, unknown> = { companyId };
     if (status) {
       where.status = status;
+    }
+
+    if (scopeCtx && scopeCtx.scope === "DEPARTMENT") {
+      where.id = { in: scopeCtx.managedDepartmentIds };
     }
 
     return prisma.department.findMany({
       where,
       include: {
+        manager: {
+          select: { id: true, name: true, employeeCode: true, email: true },
+        },
         _count: {
           select: { employees: true },
         },
@@ -24,15 +36,22 @@ export class DepartmentService {
   }
 
   /**
-   * Get a single department by ID with company scoping.
+   * Get a single department by ID with company & department scoping.
    */
-  static async getDepartmentById(companyId: string, departmentId: string) {
+  static async getDepartmentById(
+    companyId: string,
+    departmentId: string,
+    scopeCtx?: ScopeContext
+  ) {
     const department = await prisma.department.findFirst({
       where: {
         id: departmentId,
         companyId,
       },
       include: {
+        manager: {
+          select: { id: true, name: true, employeeCode: true, email: true },
+        },
         employees: {
           select: {
             id: true,
@@ -49,6 +68,17 @@ export class DepartmentService {
       const error = new Error("Department not found");
       (error as unknown as { statusCode: number }).statusCode = 404;
       throw error;
+    }
+
+    if (scopeCtx && scopeCtx.scope === "DEPARTMENT") {
+      const isManaged =
+        scopeCtx.managedDepartmentIds.includes(department.id) ||
+        (!!scopeCtx.employeeId && department.managerId === scopeCtx.employeeId);
+      if (!isManaged) {
+        const error = new Error("Forbidden: You are not authorized to access this department.");
+        (error as unknown as { statusCode: number }).statusCode = 403;
+        throw error;
+      }
     }
 
     return department;
@@ -73,11 +103,26 @@ export class DepartmentService {
       throw error;
     }
 
+    if (input.managerId) {
+      const mgr = await prisma.employee.findFirst({
+        where: { id: input.managerId, companyId },
+      });
+      if (!mgr) {
+        const error = new Error("Assigned department manager not found in this company.");
+        (error as unknown as { statusCode: number }).statusCode = 404;
+        throw error;
+      }
+    }
+
     return prisma.department.create({
       data: {
         companyId,
         name: input.name,
+        managerId: input.managerId ?? null,
         status: UserStatus.ACTIVE,
+      },
+      include: {
+        manager: { select: { id: true, name: true, employeeCode: true } },
       },
     });
   }
@@ -104,11 +149,26 @@ export class DepartmentService {
       }
     }
 
+    if (input.managerId) {
+      const mgr = await prisma.employee.findFirst({
+        where: { id: input.managerId, companyId },
+      });
+      if (!mgr) {
+        const error = new Error("Assigned department manager not found in this company.");
+        (error as unknown as { statusCode: number }).statusCode = 404;
+        throw error;
+      }
+    }
+
     return prisma.department.update({
       where: { id: departmentId },
       data: {
         ...(input.name && { name: input.name }),
         ...(input.status && { status: input.status }),
+        ...(input.managerId !== undefined && { managerId: input.managerId }),
+      },
+      include: {
+        manager: { select: { id: true, name: true, employeeCode: true } },
       },
     });
   }

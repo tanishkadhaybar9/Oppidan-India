@@ -26,7 +26,7 @@ import { PageContainer, PageHeader } from "../components/common";
 
 export const DesignationsPage: React.FC = () => {
   const { user } = useAuth();
-  const canManage = user?.role === "OWNER" || user?.role === "HR";
+  const canManage = user?.role === "OWNER" || user?.role === "HR_ADMIN";
 
   const [designations, setDesignations] = useState<Designation[]>([]);
   const [loading, setLoading] = useState(true);

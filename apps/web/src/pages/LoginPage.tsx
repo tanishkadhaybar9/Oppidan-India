@@ -129,13 +129,12 @@ export const LoginPage: React.FC = () => {
               <span>Remember me</span>
             </label>
 
-            <button
-              type="button"
-              onClick={() => alert("Password reset functionality will be sent to your verified work email address.")}
-              className="text-[#f47b5b] hover:text-[#e96849] font-medium transition-colors cursor-pointer"
+            <Link
+              to="/forgot-password"
+              className="text-[#f47b5b] hover:text-[#e96849] font-medium transition-colors"
             >
               Forgot password?
-            </button>
+            </Link>
           </div>
         </div>
 
@@ -147,13 +146,10 @@ export const LoginPage: React.FC = () => {
         </div>
 
         <div className="pt-4 border-t border-[#eadbd2]/60 text-center text-xs text-[#77716e]">
-          Don't have a workspace?{" "}
-          <Link
-            to="/register"
-            className="text-[#f47b5b] font-semibold hover:text-[#e96849] transition-colors"
-          >
-            Register your company
-          </Link>
+          Need an account?{" "}
+          <span className="text-[#252525] font-medium">
+            Contact your company Owner to provision your workspace credentials.
+          </span>
         </div>
       </form>
     </AuthLayout>

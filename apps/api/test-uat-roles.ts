@@ -1,6 +1,6 @@
 import path from "path";
 import dotenv from "dotenv";
-dotenv.config({ path: path.resolve("c:/Users/DELL/Oppidan-India/apps/api/.env") });
+dotenv.config({ path: path.resolve(process.cwd(), ".env") });
 import http from "http";
 import fs from "fs";
 import app from "./src/server.js";
@@ -18,12 +18,13 @@ interface UATResult {
   notes?: string;
 }
 
+const DEMO_PASSWORD = process.env.DEMO_SEED_PASSWORD || "PioneerDemo@2026";
 const ROLES_CREDENTIALS = [
-  { role: "OWNER", email: "owner@oppidan.in", password: "Owner@1234" },
-  { role: "HR", email: "priya.sharma@oppidan.in", password: "Demo@1234" },
-  { role: "MANAGER", email: "rahul.verma@oppidan.in", password: "Demo@1234" },
-  { role: "SUPERVISOR", email: "karan.patel@oppidan.in", password: "Demo@1234" },
-  { role: "EMPLOYEE", email: "deepika.singh@oppidan.in", password: "Demo@1234" },
+  { role: "OWNER", email: "jayesh.chaudhari@pioneerworks.demo", password: DEMO_PASSWORD },
+  { role: "HR_ADMIN", email: "priya.sharma@pioneerworks.demo", password: DEMO_PASSWORD },
+  { role: "SUPERVISOR", email: "amit.patil@pioneerworks.demo", password: DEMO_PASSWORD },
+  { role: "DEPARTMENT_MANAGER", email: "sneha.kulkarni@pioneerworks.demo", password: DEMO_PASSWORD },
+  { role: "EMPLOYEE", email: "rahul.deshmukh@pioneerworks.demo", password: DEMO_PASSWORD },
 ];
 
 async function runUAT() {
@@ -104,8 +105,8 @@ async function runUAT() {
       notes: mePass ? `Identified as ${userRole}` : `Expected ${cred.role}, got ${userRole}`,
     });
 
-    // 3. Organization Profile Update (OWNER, HR allowed; others 403)
-    const orgExpected = ["OWNER", "HR"].includes(cred.role) ? 200 : 403;
+    // 3. Organization Profile Update (OWNER allowed; others 403)
+    const orgExpected = cred.role === "OWNER" ? 200 : 403;
     const orgRes = await api("PATCH", "/api/settings/organization", token, {
       phone: "+91 98765 43210",
     });
@@ -121,8 +122,8 @@ async function runUAT() {
       notes: orgRes.status === orgExpected ? (orgExpected === 200 ? "Updated profile successfully" : "Denied by RBAC") : `Unexpected status ${orgRes.status}`,
     });
 
-    // 4. User Management (OWNER, HR allowed; others 403)
-    const userExpected = ["OWNER", "HR"].includes(cred.role) ? 200 : 403;
+    // 4. User Management (OWNER allowed; others 403)
+    const userExpected = cred.role === "OWNER" ? 200 : 403;
     const userRes = await api("GET", "/api/users", token);
     results.push({
       id: `UAT-${String(testIdx++).padStart(3, "0")}`,
@@ -136,8 +137,8 @@ async function runUAT() {
       notes: userRes.status === userExpected ? (userExpected === 200 ? `Loaded ${userRes.data?.data?.users?.length || 0} users` : "Denied by RBAC") : `Unexpected status ${userRes.status}`,
     });
 
-    // 5. Audit Logs (OWNER, HR allowed; others 403)
-    const auditExpected = ["OWNER", "HR"].includes(cred.role) ? 200 : 403;
+    // 5. Audit Logs (OWNER allowed; others 403)
+    const auditExpected = cred.role === "OWNER" ? 200 : 403;
     const auditRes = await api("GET", "/api/audit-logs", token);
     results.push({
       id: `UAT-${String(testIdx++).padStart(3, "0")}`,
@@ -151,8 +152,8 @@ async function runUAT() {
       notes: auditRes.status === auditExpected ? (auditExpected === 200 ? `Audit trail accessible` : "Denied by RBAC") : `Unexpected status ${auditRes.status}`,
     });
 
-    // 6. System Diagnostics (OWNER, HR allowed; others 403)
-    const diagExpected = ["OWNER", "HR"].includes(cred.role) ? 200 : 403;
+    // 6. System Diagnostics (OWNER allowed; others 403)
+    const diagExpected = cred.role === "OWNER" ? 200 : 403;
     const diagRes = await api("GET", "/api/health/diagnostics", token);
     results.push({
       id: `UAT-${String(testIdx++).padStart(3, "0")}`,
@@ -166,23 +167,24 @@ async function runUAT() {
       notes: diagRes.status === diagExpected ? (diagExpected === 200 ? "Live telemetry retrieved" : "Denied by RBAC") : `Unexpected status ${diagRes.status}`,
     });
 
-    // 7. Employee Directory (All authenticated allowed)
+    // 7. Employee Directory (All non-EMPLOYEE roles allowed; EMPLOYEE 403)
+    const empExpected = cred.role === "EMPLOYEE" ? 403 : 200;
     const empRes = await api("GET", "/api/employees?limit=5", token);
-    const empPass = empRes.status === 200;
+    const empPass = empRes.status === empExpected;
     results.push({
       id: `UAT-${String(testIdx++).padStart(3, "0")}`,
       role: cred.role,
       scenario: "Employee Directory Reading",
       endpoint: "/api/employees",
       method: "GET",
-      expectedStatus: 200,
+      expectedStatus: empExpected,
       actualStatus: empRes.status,
       pass: empPass,
-      notes: empPass ? `Retrieved ${empRes.data?.data?.employees?.length || 0} employees` : "Failed",
+      notes: empPass ? (empExpected === 200 ? `Retrieved ${empRes.data?.data?.employees?.length || 0} employees` : "Denied to EMPLOYEE") : "Failed",
     });
 
-    // 8. Create Employee Mutation (Only OWNER, HR allowed; others 403)
-    const createEmpExpected = ["OWNER", "HR"].includes(cred.role) ? 400 : 403;
+    // 8. Create Employee Mutation (Only OWNER, HR_ADMIN allowed; others 403)
+    const createEmpExpected = ["OWNER", "HR_ADMIN"].includes(cred.role) ? 400 : 403;
     const createEmpRes = await api("POST", "/api/employees", token, {});
     const createEmpPass = createEmpRes.status === createEmpExpected;
     results.push({
@@ -272,8 +274,8 @@ async function runUAT() {
       notes: myTaskPass ? `Personal tasks loaded` : "Failed",
     });
 
-    // 14. Payroll Salary Structures (OWNER, HR allowed; others 403)
-    const payExpected = ["OWNER", "HR"].includes(cred.role) ? 200 : 403;
+    // 14. Payroll Salary Structures (OWNER, HR_ADMIN allowed; others 403)
+    const payExpected = ["OWNER", "HR_ADMIN"].includes(cred.role) ? 200 : 403;
     const payRes = await api("GET", "/api/payroll/salary-structures", token);
     results.push({
       id: `UAT-${String(testIdx++).padStart(3, "0")}`,
@@ -344,7 +346,7 @@ async function runUAT() {
   md += `- **Departmental Protection**: Employees cannot view company-wide task rosters (\`/api/tasks\` returns 403), but enjoy full access to their personal workspace (\`/api/tasks/my\`).\n`;
   md += `- **Self-Service Integrity**: All five roles can seamlessly punch attendance, view personal balances, check assigned hardware, and read notification alerts.\n`;
 
-  fs.writeFileSync("c:/Users/DELL/Oppidan-India/docs/UAT_REPORT.md", md);
+  fs.writeFileSync(path.resolve(process.cwd(), "../../docs/UAT_REPORT.md"), md);
   console.log(`\nWritten UAT report to docs/UAT_REPORT.md`);
 
   return results;

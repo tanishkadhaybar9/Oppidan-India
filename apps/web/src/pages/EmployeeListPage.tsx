@@ -31,7 +31,7 @@ const STATUS_COLORS: Record<string, string> = {
   TERMINATED: "bg-red-100 text-red-700 border-red-300",
 };
 
-const CAN_CREATE = ["OWNER", "HR"];
+const CAN_CREATE = ["OWNER", "HR_ADMIN"];
 
 export const EmployeeListPage: React.FC = () => {
   const { user } = useAuth();

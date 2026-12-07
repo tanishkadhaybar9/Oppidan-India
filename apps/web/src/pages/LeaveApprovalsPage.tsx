@@ -30,9 +30,9 @@ export function LeaveApprovalsPage() {
   const [rejectionReason, setRejectionReason] = useState<string>("");
   const [submittingReview, setSubmittingReview] = useState<boolean>(false);
 
-  const isHrOrOwner = user?.role === "HR" || user?.role === "OWNER";
+  const isHrOrOwner = user?.role === "HR_ADMIN" || user?.role === "OWNER";
   const isSupervisor = user?.role === "SUPERVISOR";
-  const isManager = user?.role === "MANAGER";
+  const isManager = user?.role === "DEPARTMENT_MANAGER";
 
   const loadRequests = useCallback(async () => {
     setLoading(true);
@@ -75,7 +75,11 @@ export function LeaveApprovalsPage() {
         comments: comments.trim() || undefined,
         rejectionReason: reviewAction === "REJECT" ? rejectionReason.trim() : undefined,
       });
-      setSuccess(`Leave request ${reviewAction === "APPROVE" ? "approved" : "rejected"} successfully.`);
+      setSuccess(
+        isManager
+          ? `Recommendation (${reviewAction === "APPROVE" ? "Approve" : "Reject"}) forwarded to HR.`
+          : `Leave request ${reviewAction === "APPROVE" ? "approved" : "rejected"} successfully.`
+      );
       setReviewingReq(null);
       await loadRequests();
     } catch (err: any) {

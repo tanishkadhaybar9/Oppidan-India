@@ -40,7 +40,7 @@ export function SalaryStructuresPage() {
   const [editSuccess, setEditSuccess] = useState<string | null>(null);
   const [editForm, setEditForm] = useState<UpdateSalaryStructurePayload>({});
 
-  const canManage = ["OWNER", "HR"].includes(user?.role || "");
+  const canManage = user?.role === "HR_ADMIN";
 
   const loadData = useCallback(async () => {
     setLoading(true);

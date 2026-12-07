@@ -27,7 +27,13 @@ export class TaskController {
       const userName = req.user!.name || "User";
       const input = createTaskSchema.parse(req.body);
 
-      const task = await TaskService.createTask(companyId, userId, userName, input);
+      const task = await TaskService.createTask(
+        companyId,
+        userId,
+        userName,
+        input,
+        req.scopeContext!
+      );
 
       res.status(201).json({
         success: true,
@@ -50,7 +56,7 @@ export class TaskController {
       const result = await TaskService.listTasks(companyId, query, {
         id: req.user!.id,
         role: req.user!.role,
-      });
+      }, req.scopeContext!);
 
       res.status(200).json({
         success: true,
@@ -83,7 +89,7 @@ export class TaskController {
       const result = await TaskService.listTasks(companyId, query, {
         id: req.user!.id,
         role: req.user!.role,
-      });
+      }, req.scopeContext!);
 
       res.status(200).json({
         success: true,
@@ -105,7 +111,7 @@ export class TaskController {
       const task = await TaskService.getTaskById(companyId, taskId, {
         id: req.user!.id,
         role: req.user!.role,
-      });
+      }, req.scopeContext!);
 
       res.status(200).json({
         success: true,
@@ -127,7 +133,14 @@ export class TaskController {
       const userName = req.user!.name || "User";
       const input = updateTaskSchema.parse(req.body);
 
-      const task = await TaskService.updateTask(companyId, taskId, userId, userName, input);
+      const task = await TaskService.updateTask(
+        companyId,
+        taskId,
+        userId,
+        userName,
+        input,
+        req.scopeContext!
+      );
 
       res.status(200).json({
         success: true,
@@ -147,7 +160,7 @@ export class TaskController {
       const companyId = req.user!.companyId;
       const taskId = getParam(req.params.id);
 
-      const result = await TaskService.deleteTask(companyId, taskId);
+      const result = await TaskService.deleteTask(companyId, taskId, req.scopeContext!);
 
       res.status(200).json({
         success: true,
@@ -169,7 +182,14 @@ export class TaskController {
       const userName = req.user!.name || "User";
       const input = assignTaskSchema.parse(req.body);
 
-      const task = await TaskService.assignTask(companyId, taskId, userId, userName, input);
+      const task = await TaskService.assignTask(
+        companyId,
+        taskId,
+        userId,
+        userName,
+        input,
+        req.scopeContext!
+      );
 
       res.status(200).json({
         success: true,
@@ -192,7 +212,14 @@ export class TaskController {
       const userName = req.user!.name || "User";
       const input = updateTaskProgressSchema.parse(req.body);
 
-      const task = await TaskService.updateProgress(companyId, taskId, userId, userName, input);
+      const task = await TaskService.updateProgress(
+        companyId,
+        taskId,
+        userId,
+        userName,
+        input,
+        req.scopeContext!
+      );
 
       res.status(200).json({
         success: true,
@@ -215,7 +242,14 @@ export class TaskController {
       const userName = req.user!.name || "User";
       const input = submitReviewSchema.parse(req.body);
 
-      const task = await TaskService.submitForReview(companyId, taskId, userId, userName, input);
+      const task = await TaskService.submitForReview(
+        companyId,
+        taskId,
+        userId,
+        userName,
+        input,
+        req.scopeContext!
+      );
 
       res.status(200).json({
         success: true,
@@ -238,7 +272,14 @@ export class TaskController {
       const userName = req.user!.name || "Supervisor";
       const input = reviewTaskSchema.parse(req.body);
 
-      const task = await TaskService.reviewTask(companyId, taskId, userId, userName, input);
+      const task = await TaskService.reviewTask(
+        companyId,
+        taskId,
+        userId,
+        userName,
+        input,
+        req.scopeContext!
+      );
 
       res.status(200).json({
         success: true,
@@ -261,7 +302,14 @@ export class TaskController {
       const userName = req.user!.name || "User";
       const input = addTaskCommentSchema.parse(req.body);
 
-      const comment = await TaskService.addComment(companyId, taskId, userId, userName, input);
+      const comment = await TaskService.addComment(
+        companyId,
+        taskId,
+        userId,
+        userName,
+        input,
+        req.scopeContext!
+      );
 
       res.status(201).json({
         success: true,
@@ -285,7 +333,8 @@ export class TaskController {
       const stats = await TaskService.getSummaryStats(
         companyId,
         { id: req.user!.id, role: req.user!.role },
-        { departmentId, employeeId }
+        { departmentId, employeeId },
+        req.scopeContext!
       );
 
       res.status(200).json({
@@ -309,7 +358,8 @@ export class TaskController {
       const analytics = await TaskService.getAnalytics(
         companyId,
         { id: req.user!.id, role: req.user!.role },
-        { departmentId, employeeId }
+        { departmentId, employeeId },
+        req.scopeContext!
       );
 
       res.status(200).json({

@@ -1,13 +1,12 @@
 import { prisma } from "../lib/prisma.js";
 import { resolveEmployeeForUser } from "../utils/resolveEmployee.js";
+import { logAudit } from "../audit/audit.service.js";
 import {
   calculateLeaveDays,
   getAvailableBalance,
   checkLeaveOverlap,
 } from "./leaveCalculation.service.js";
-import type {
-  LeaveStatus,
-} from "../generated/prisma/client.js";
+import { UserRole, type LeaveStatus } from "../generated/prisma/client.js";
 
 // ─── Notification helpers ─────────────────────────────────────────────────────
 
@@ -124,6 +123,14 @@ export async function allocateLeaveBalance(companyId: string, data: {
   employeeId: string; leaveTypeId: string; periodStart: Date; periodEnd: Date;
   allocatedDays: number; carriedForwardDays?: number; adjustedDays?: number;
 }) {
+  // Verify both employee and leaveType belong to this company (prevents cross-tenant IDOR)
+  const [emp, lt] = await Promise.all([
+    prisma.employee.findFirst({ where: { id: data.employeeId, companyId }, select: { id: true } }),
+    prisma.leaveType.findFirst({ where: { id: data.leaveTypeId, companyId }, select: { id: true } }),
+  ]);
+  if (!emp) throw { status: 404, message: "Employee not found in this company" };
+  if (!lt) throw { status: 404, message: "Leave type not found in this company" };
+
   const periodStart = data.periodStart instanceof Date
     ? data.periodStart
     : new Date(data.periodStart);
@@ -344,7 +351,7 @@ export async function listLeaveRequests(
   const where: Record<string, unknown> = { companyId };
   if (filters.employeeId) {
     where.employeeId = filters.employeeId;
-  } else if (filters.employeeIds && filters.employeeIds.length > 0) {
+  } else if (filters.employeeIds !== undefined) {
     where.employeeId = { in: filters.employeeIds };
   }
   if (filters.status) where.status = filters.status;
@@ -426,43 +433,66 @@ export async function reviewLeaveRequest(
   }
 
   // 3. Supervisor scope & stage checks
-  if (actorRole === "SUPERVISOR") {
+  if (actorRole === UserRole.SUPERVISOR) {
     if (req.currentStage !== "SUPERVISOR") {
       throw { status: 403, message: "Leave request is not at the supervisor approval stage" };
     }
-    if (actorEmployee && req.employee.supervisorId !== actorEmployee.id) {
+    if (!actorEmployee || req.employee.supervisorId !== actorEmployee.id) {
       throw { status: 403, message: "You can only review leave requests for your assigned subordinates" };
     }
   }
 
-  // 4. Manager scope & stage checks
-  if (actorRole === "MANAGER") {
+  // 4. Department Manager scope & stage checks (Recommends to HR, never finalizes or alters balance)
+  if (actorRole === UserRole.DEPARTMENT_MANAGER) {
     if (req.currentStage === "HR") {
-      throw { status: 403, message: "Managers cannot bypass required HR approval stage" };
+      throw { status: 403, message: "Department Managers cannot bypass the required HR approval stage" };
     }
-    if (actorEmployee && req.employee.departmentId !== actorEmployee.departmentId) {
-      throw { status: 403, message: "You can only review leave requests within your department" };
+    const managedDepts = await prisma.department.findMany({
+      where: { companyId, managerId: actorEmployee.id },
+      select: { id: true },
+    });
+    const allowedDeptIds = new Set(managedDepts.map((d) => d.id));
+    if (allowedDeptIds.size === 0 && actorEmployee.departmentId) {
+      allowedDeptIds.add(actorEmployee.departmentId);
+    }
+    if (!req.employee.departmentId || !allowedDeptIds.has(req.employee.departmentId)) {
+      throw { status: 403, message: "You can only review leave requests within your assigned department" };
     }
   }
 
   let newStatus: LeaveStatus;
   let newStage = req.currentStage;
   let historyAction: string;
+  let managerRecommendationData: Record<string, unknown> = {};
 
-  if (action === "REJECT") {
+  if (actorRole === UserRole.DEPARTMENT_MANAGER) {
+    // Department Manager ALWAYS records a recommendation and forwards to HR_ADMIN
+    if (action === "REJECT" && !rejectionReason && !comments) {
+      throw { status: 400, message: "Comments or reason required when recommending rejection" };
+    }
+    newStatus = "PENDING_HR";
+    newStage = "HR";
+    historyAction = action === "APPROVE" ? "MANAGER_RECOMMENDED_APPROVE" : "MANAGER_RECOMMENDED_REJECT";
+    managerRecommendationData = {
+      managerRecommendation: action === "APPROVE" ? "RECOMMEND_APPROVE" : "RECOMMEND_REJECT",
+      managerComments: rejectionReason || comments || null,
+      managerRecommendedById: actorId,
+      managerRecommendedAt: new Date(),
+    };
+  } else if (action === "REJECT") {
     if (!rejectionReason) throw { status: 400, message: "Rejection reason is required" };
     newStatus = "REJECTED";
+    newStage = "COMPLETED";
     historyAction = "REJECTED";
   } else {
     // Determine next state based on current stage and actor role
-    if (req.currentStage === "SUPERVISOR") {
-      // Check if department manager approval needed
+    if (req.currentStage === "SUPERVISOR" && actorRole === UserRole.SUPERVISOR) {
       const deptManager = req.employee.departmentId
         ? await prisma.employee.findFirst({
             where: {
               companyId,
               departmentId: req.employee.departmentId,
-              role: "MANAGER",
+              role: UserRole.DEPARTMENT_MANAGER,
               status: "ACTIVE",
               NOT: { id: req.employee.supervisorId || "" },
             },
@@ -478,28 +508,34 @@ export async function reviewLeaveRequest(
         newStage = "HR";
         historyAction = "SUPERVISOR_APPROVED";
       }
-    } else if (req.currentStage === "MANAGER") {
-      newStatus = "PENDING_HR";
-      newStage = "HR";
-      historyAction = "MANAGER_APPROVED";
-    } else if (req.currentStage === "HR") {
+    } else if (actorRole === UserRole.HR_ADMIN || actorRole === UserRole.OWNER) {
       newStatus = "APPROVED";
       newStage = "COMPLETED";
       historyAction = "HR_APPROVED";
     } else {
-      throw { status: 400, message: "Invalid leave request stage" };
+      throw { status: 403, message: "You are not authorized for this approval stage" };
     }
   }
 
   await prisma.$transaction(async (tx) => {
-    await tx.leaveRequest.update({
-      where: { id: requestId },
+    // Atomic status transition check prevents duplicate leave balance deductions under race conditions
+    const transitioned = await tx.leaveRequest.updateMany({
+      where: {
+        id: requestId,
+        companyId,
+        status: { notIn: ["APPROVED", "REJECTED", "CANCELLED"] },
+      },
       data: {
         status: newStatus,
         currentStage: newStage,
-        rejectionReason: action === "REJECT" ? rejectionReason : undefined,
+        rejectionReason: newStatus === "REJECTED" ? rejectionReason : undefined,
+        ...managerRecommendationData,
       },
     });
+
+    if (transitioned.count !== 1) {
+      throw { status: 409, message: "Leave request has already been finalized" };
+    }
 
     await tx.leaveApprovalHistory.create({
       data: {
@@ -510,11 +546,11 @@ export async function reviewLeaveRequest(
         newStatus,
         actorId,
         actorRole,
-        comments,
+        comments: rejectionReason || comments,
       },
     });
 
-    // On final approval: deduct balance, reserve→used
+    // On final approval: deduct balance, reserve→used (only when transitioning into APPROVED)
     if (newStatus === "APPROVED") {
       if (!req.leaveType.allowNegativeBalance) {
         await tx.leaveBalance.updateMany({
@@ -591,6 +627,17 @@ export async function reviewLeaveRequest(
     await createNotification(companyId, req.employee.userId, "Leave Request Update", msg, "LEAVE_STATUS", `/leave/my-requests`);
   }
 
+  await logAudit({
+    companyId,
+    userId: actorId,
+    userRole: actorRole,
+    action: historyAction,
+    module: "LEAVE",
+    recordId: requestId,
+    description: `${historyAction} on leave request ${requestId} for ${req.employee.name}`,
+    details: { previousStatus: req.status, newStatus, newStage },
+  });
+
   return prisma.leaveRequest.findFirst({
     where: { id: requestId },
     include: {
@@ -615,10 +662,10 @@ export async function cancelLeaveRequest(
   });
   if (!req) throw { status: 404, message: "Leave request not found" };
 
-  // Only the employee (own request) or HR/OWNER can cancel
+  // Only the employee (own request) or HR_ADMIN/OWNER can cancel
   if (
     req.employeeId !== requestingEmployeeId &&
-    !["HR", "OWNER"].includes(actorRole)
+    ![UserRole.HR_ADMIN, UserRole.OWNER].includes(actorRole as UserRole)
   ) {
     throw { status: 403, message: "You are not allowed to cancel this leave request" };
   }

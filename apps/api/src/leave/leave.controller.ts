@@ -2,6 +2,7 @@ import type { Request, Response, NextFunction } from "express";
 import * as svc from "./leave.service.js";
 import { prisma } from "../lib/prisma.js";
 import { resolveEmployeeForUser } from "../utils/resolveEmployee.js";
+import { canAccessEmployeeRecord, getScopedEmployeeIdFilter } from "../permissions/scope.js";
 import {
   createLeaveTypeSchema,
   updateLeaveTypeSchema,
@@ -129,37 +130,13 @@ export async function getEmployeeLeaveBalances(req: Request, res: Response, next
     const user = req.user!;
     const targetEmployeeId = paramStr(req.params.employeeId);
 
-    // Permission and scope checks
-    if (user.role === "EMPLOYEE") {
-      const myEmp = await resolveEmployeeForUser(user.companyId, user.id, user);
-      if (!myEmp || myEmp.id !== targetEmployeeId) {
-        res.status(403).json({ success: false, message: "Forbidden: You can only view your own leave balances" });
-        return;
-      }
-    } else if (user.role === "SUPERVISOR") {
-      const myEmp = await resolveEmployeeForUser(user.companyId, user.id, user);
-      if (myEmp && myEmp.id !== targetEmployeeId) {
-        const targetEmp = await prisma.employee.findFirst({
-          where: { id: targetEmployeeId, companyId: user.companyId },
-          select: { supervisorId: true },
-        });
-        if (!targetEmp || targetEmp.supervisorId !== myEmp.id) {
-          res.status(403).json({ success: false, message: "Forbidden: You can only view balances for your assigned subordinates" });
-          return;
-        }
-      }
-    } else if (user.role === "MANAGER") {
-      const myEmp = await resolveEmployeeForUser(user.companyId, user.id, user);
-      if (myEmp && myEmp.id !== targetEmployeeId) {
-        const targetEmp = await prisma.employee.findFirst({
-          where: { id: targetEmployeeId, companyId: user.companyId },
-          select: { departmentId: true },
-        });
-        if (!targetEmp || targetEmp.departmentId !== myEmp.departmentId) {
-          res.status(403).json({ success: false, message: "Forbidden: You can only view balances within your authorized department" });
-          return;
-        }
-      }
+    const allowed = await canAccessEmployeeRecord(req.scopeContext!, targetEmployeeId);
+    if (!allowed) {
+      res.status(403).json({
+        success: false,
+        message: "Forbidden: You are not authorized to view leave balances for this employee.",
+      });
+      return;
     }
 
     const data = await svc.listLeaveBalances(user.companyId, targetEmployeeId);
@@ -170,30 +147,29 @@ export async function getEmployeeLeaveBalances(req: Request, res: Response, next
 export async function listAllBalances(req: Request, res: Response, next: NextFunction) {
   try {
     const user = req.user!;
+    const scopeCtx = req.scopeContext!;
     const { departmentId, leaveTypeId } = req.query as Record<string, string>;
+
+    if (
+      scopeCtx.scope === "DEPARTMENT" &&
+      departmentId &&
+      !scopeCtx.managedDepartmentIds.includes(departmentId)
+    ) {
+      res.status(403).json({
+        success: false,
+        message: "Forbidden: You cannot access leave balances outside your assigned department.",
+      });
+      return;
+    }
+
+    const allowedIds = await getScopedEmployeeIdFilter(scopeCtx, { includeSelf: true });
 
     const where: Record<string, unknown> = { companyId: user.companyId };
     if (leaveTypeId) where.leaveTypeId = leaveTypeId;
-
-    if (user.role === "EMPLOYEE") {
-      const myEmp = await resolveEmployeeForUser(user.companyId, user.id, user);
-      where.employeeId = myEmp.id;
-    } else if (user.role === "SUPERVISOR") {
-      const myEmp = await resolveEmployeeForUser(user.companyId, user.id, user);
-      const subEmps = await prisma.employee.findMany({
-        where: { companyId: user.companyId, supervisorId: myEmp?.id },
-        select: { id: true },
-      });
-      const allowedIds = [myEmp?.id, ...subEmps.map((s) => s.id)].filter(Boolean) as string[];
+    if (allowedIds !== null) {
       where.employeeId = { in: allowedIds };
-    } else if (user.role === "MANAGER") {
-      const myEmp = await resolveEmployeeForUser(user.companyId, user.id, user);
-      if (myEmp?.departmentId) {
-        where.employee = { departmentId: myEmp.departmentId };
-      } else if (departmentId) {
-        where.employee = { departmentId };
-      }
-    } else if (departmentId) {
+    }
+    if (departmentId) {
       where.employee = { departmentId };
     }
 
@@ -247,31 +223,26 @@ export async function getMyLeaveRequests(req: Request, res: Response, next: Next
 export async function listLeaveRequests(req: Request, res: Response, next: NextFunction) {
   try {
     const user = req.user!;
+    const scopeCtx = req.scopeContext!;
     const { status, currentStage, startDate, endDate, leaveTypeId, departmentId, page = "1", limit = "20" } = req.query as Record<string, string>;
 
-    let employeeId: string | undefined;
-    let employeeIds: string[] | undefined;
-    let deptIdFilter = departmentId;
-
-    if (user.role === "EMPLOYEE") {
-      const emp = await resolveEmployeeForUser(user.companyId, user.id, user);
-      employeeId = emp.id;
-    } else if (user.role === "SUPERVISOR") {
-      const myEmp = await resolveEmployeeForUser(user.companyId, user.id, user);
-      const subEmps = await prisma.employee.findMany({
-        where: { companyId: user.companyId, supervisorId: myEmp?.id },
-        select: { id: true },
+    if (
+      scopeCtx.scope === "DEPARTMENT" &&
+      departmentId &&
+      !scopeCtx.managedDepartmentIds.includes(departmentId)
+    ) {
+      res.status(403).json({
+        success: false,
+        message: "Forbidden: You cannot access leave requests outside your assigned department.",
       });
-      employeeIds = [myEmp?.id || "", ...subEmps.map((s) => s.id)].filter(Boolean);
-    } else if (user.role === "MANAGER") {
-      const myEmp = await resolveEmployeeForUser(user.companyId, user.id, user);
-      deptIdFilter = myEmp?.departmentId || departmentId;
+      return;
     }
 
+    const allowedIds = await getScopedEmployeeIdFilter(scopeCtx, { includeSelf: true });
+
     const data = await svc.listLeaveRequests(user.companyId, {
-      employeeId,
-      employeeIds,
-      departmentId: deptIdFilter,
+      employeeIds: allowedIds === null ? undefined : allowedIds,
+      departmentId,
       status,
       currentStage,
       startDate,
@@ -290,25 +261,13 @@ export async function getLeaveRequest(req: Request, res: Response, next: NextFun
     const requestId = paramStr(req.params.id);
     const data = await svc.getLeaveRequest(user.companyId, requestId);
 
-    // Enforce role-based access to the individual leave record
-    if (user.role === "EMPLOYEE") {
-      const myEmp = await resolveEmployeeForUser(user.companyId, user.id, user);
-      if (!myEmp || data.employee.id !== myEmp.id) {
-        res.status(403).json({ success: false, message: "Forbidden: You are not authorized to view another employee's leave request" });
-        return;
-      }
-    } else if (user.role === "SUPERVISOR") {
-      const myEmp = await resolveEmployeeForUser(user.companyId, user.id, user);
-      if (myEmp && data.employee.id !== myEmp.id && data.employee.supervisorId !== myEmp.id) {
-        res.status(403).json({ success: false, message: "Forbidden: You are not authorized to view this leave request" });
-        return;
-      }
-    } else if (user.role === "MANAGER") {
-      const myEmp = await resolveEmployeeForUser(user.companyId, user.id, user);
-      if (myEmp && data.employee.id !== myEmp.id && data.employee.departmentId !== myEmp.departmentId) {
-        res.status(403).json({ success: false, message: "Forbidden: You are not authorized to view leave requests from other departments" });
-        return;
-      }
+    const allowed = await canAccessEmployeeRecord(req.scopeContext!, data.employee.id);
+    if (!allowed) {
+      res.status(403).json({
+        success: false,
+        message: "Forbidden: You are not authorized to view this leave request.",
+      });
+      return;
     }
 
     res.json({ success: true, data });
@@ -318,36 +277,27 @@ export async function getLeaveRequest(req: Request, res: Response, next: NextFun
 export async function getApprovalsQueue(req: Request, res: Response, next: NextFunction) {
   try {
     const user = req.user!;
+    const scopeCtx = req.scopeContext!;
     let currentStage: string | undefined;
-    let employeeIds: string[] | undefined;
-    let departmentId: string | undefined;
 
     if (user.role === "SUPERVISOR") {
       currentStage = "SUPERVISOR";
-      const myEmp = await resolveEmployeeForUser(user.companyId, user.id, user);
-      const subEmps = await prisma.employee.findMany({
-        where: { companyId: user.companyId, supervisorId: myEmp?.id },
-        select: { id: true },
-      });
-      employeeIds = subEmps.map((s) => s.id);
-    } else if (user.role === "MANAGER") {
+    } else if (user.role === "DEPARTMENT_MANAGER") {
       currentStage = "MANAGER";
-      const myEmp = await resolveEmployeeForUser(user.companyId, user.id, user);
-      departmentId = myEmp?.departmentId || undefined;
-    } else if (user.role === "HR" || user.role === "OWNER") {
-      // HR / OWNER can see pending requests
+    } else if (user.role === "HR_ADMIN" || user.role === "OWNER") {
       currentStage = undefined;
     } else {
       res.status(403).json({ success: false, message: "Forbidden: You do not have approval permissions" });
       return;
     }
 
+    const allowedIds = await getScopedEmployeeIdFilter(scopeCtx, { includeSelf: false });
+
     const { status, page = "1", limit = "50" } = req.query as Record<string, string>;
     const data = await svc.listLeaveRequests(user.companyId, {
       status: status || undefined,
       currentStage,
-      employeeIds,
-      departmentId,
+      employeeIds: allowedIds === null ? undefined : allowedIds,
       page: parseInt(page),
       limit: parseInt(limit),
     });

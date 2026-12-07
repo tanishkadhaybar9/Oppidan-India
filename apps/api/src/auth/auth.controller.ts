@@ -1,6 +1,16 @@
 import type { Request, Response, NextFunction } from "express";
 import { AuthService } from "./auth.service.js";
-import { registerSchema, loginSchema } from "./auth.validation.js";
+import {
+  loginSchema,
+  forgotPasswordSchema,
+  resetPasswordSchema,
+  changePasswordSchema,
+} from "./auth.validation.js";
+import {
+  CSRF_COOKIE_NAME,
+  generateCsrfToken,
+  getCsrfCookieOptions,
+} from "../middleware/csrf.js";
 
 const REFRESH_COOKIE_NAME = "refreshToken";
 const COOKIE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
@@ -16,30 +26,36 @@ function getCookieOptions() {
   };
 }
 
+function getClientMeta(req: Request) {
+  return {
+    ipAddress: req.ip,
+    userAgent: req.get("user-agent") || undefined,
+  };
+}
+
 export class AuthController {
   /**
-   * Register a new company and initial OWNER account.
+   * Public self-registration is strictly disabled so no unauthenticated user
+   * can self-assign OWNER or any privileged role.
    */
-  static async register(req: Request, res: Response, next: NextFunction): Promise<void> {
-    try {
-      const validatedData = registerSchema.parse(req.body);
+  static async register(_req: Request, res: Response): Promise<void> {
+    res.status(403).json({
+      success: false,
+      message:
+        "Public self-registration is disabled. Accounts must be provisioned by your company Owner.",
+    });
+  }
 
-      const result = await AuthService.register(validatedData);
-
-      // Store refresh token in secure HttpOnly cookie
-      res.cookie(REFRESH_COOKIE_NAME, result.refreshToken, getCookieOptions());
-
-      res.status(201).json({
-        success: true,
-        message: "Company and Owner account created successfully",
-        data: {
-          user: result.user,
-          accessToken: result.accessToken,
-        },
-      });
-    } catch (error) {
-      next(error);
-    }
+  /**
+   * Issue a CSRF token cookie for browser sessions.
+   */
+  static async csrfToken(_req: Request, res: Response): Promise<void> {
+    const token = generateCsrfToken();
+    res.cookie(CSRF_COOKIE_NAME, token, getCsrfCookieOptions());
+    res.status(200).json({
+      success: true,
+      data: { csrfToken: token },
+    });
   }
 
   /**
@@ -48,11 +64,12 @@ export class AuthController {
   static async login(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const validatedData = loginSchema.parse(req.body);
+      const result = await AuthService.login(validatedData, getClientMeta(req));
 
-      const result = await AuthService.login(validatedData);
-
-      // Store refresh token in secure HttpOnly cookie
+      // Store refresh token in secure HttpOnly cookie + issue CSRF cookie
       res.cookie(REFRESH_COOKIE_NAME, result.refreshToken, getCookieOptions());
+      const csrfToken = generateCsrfToken();
+      res.cookie(CSRF_COOKIE_NAME, csrfToken, getCsrfCookieOptions());
 
       res.status(200).json({
         success: true,
@@ -60,6 +77,7 @@ export class AuthController {
         data: {
           user: result.user,
           accessToken: result.accessToken,
+          csrfToken,
         },
       });
     } catch (error) {
@@ -82,10 +100,11 @@ export class AuthController {
         return;
       }
 
-      const result = await AuthService.refreshSession(rawRefreshToken);
+      const result = await AuthService.refreshSession(rawRefreshToken, getClientMeta(req));
 
-      // Set new rotated refresh token in cookie
       res.cookie(REFRESH_COOKIE_NAME, result.refreshToken, getCookieOptions());
+      const csrfToken = generateCsrfToken();
+      res.cookie(CSRF_COOKIE_NAME, csrfToken, getCsrfCookieOptions());
 
       res.status(200).json({
         success: true,
@@ -93,10 +112,10 @@ export class AuthController {
         data: {
           user: result.user,
           accessToken: result.accessToken,
+          csrfToken,
         },
       });
     } catch (error) {
-      // Clear cookie on failure
       res.clearCookie(REFRESH_COOKIE_NAME, {
         httpOnly: true,
         secure: process.env.NODE_ENV === "production",
@@ -115,9 +134,37 @@ export class AuthController {
       const rawRefreshToken = req.cookies?.[REFRESH_COOKIE_NAME] || req.body?.refreshToken;
 
       if (rawRefreshToken) {
-        await AuthService.logout(rawRefreshToken);
+        await AuthService.logout(rawRefreshToken, getClientMeta(req));
       }
 
+      res.clearCookie(REFRESH_COOKIE_NAME, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: process.env.NODE_ENV === "production" ? "strict" : "lax",
+        path: "/api/auth",
+      });
+      res.clearCookie(CSRF_COOKIE_NAME, { path: "/" });
+
+      res.status(200).json({
+        success: true,
+        message: "Logged out successfully",
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * Revoke all active sessions for the current user.
+   */
+  static async revokeSessions(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.user) {
+        res.status(401).json({ success: false, message: "Unauthorized" });
+        return;
+      }
+
+      await AuthService.revokeAllUserSessions(req.user.id, req.user.companyId, req.user);
       res.clearCookie(REFRESH_COOKIE_NAME, {
         httpOnly: true,
         secure: process.env.NODE_ENV === "production",
@@ -127,7 +174,63 @@ export class AuthController {
 
       res.status(200).json({
         success: true,
-        message: "Logged out successfully",
+        message: "All active sessions have been revoked.",
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * Initiate forgot password flow.
+   */
+  static async forgotPassword(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const { email } = forgotPasswordSchema.parse(req.body);
+      await AuthService.requestPasswordReset(email, getClientMeta(req));
+
+      res.status(200).json({
+        success: true,
+        message:
+          "If an active account exists with that email, password reset instructions have been issued.",
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * Complete password reset using token.
+   */
+  static async resetPassword(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const input = resetPasswordSchema.parse(req.body);
+      await AuthService.resetPassword(input, getClientMeta(req));
+
+      res.status(200).json({
+        success: true,
+        message: "Password has been reset successfully. Please sign in with your new password.",
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * Change password while authenticated.
+   */
+  static async changePassword(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.user) {
+        res.status(401).json({ success: false, message: "Unauthorized" });
+        return;
+      }
+      const input = changePasswordSchema.parse(req.body);
+      await AuthService.changePassword(req.user.id, input, getClientMeta(req));
+
+      res.status(200).json({
+        success: true,
+        message: "Password updated successfully. Please sign in again.",
       });
     } catch (error) {
       next(error);

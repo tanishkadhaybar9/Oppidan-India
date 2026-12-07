@@ -1,6 +1,11 @@
 import type { Request, Response, NextFunction } from "express";
 import * as userService from "./user.service.js";
-import { ROLE_PERMISSIONS } from "../permissions/permissions.js";
+import { ROLE_PERMISSIONS, ROLE_METADATA } from "../permissions/permissions.js";
+
+function paramStr(param: string | string[] | undefined): string {
+  if (Array.isArray(param)) return param[0] || "";
+  return param || "";
+}
 
 export async function listUsers(req: Request, res: Response, next: NextFunction) {
   try {
@@ -18,7 +23,7 @@ export async function listUsers(req: Request, res: Response, next: NextFunction)
 export async function getUserById(req: Request, res: Response, next: NextFunction) {
   try {
     const companyId = req.user!.companyId;
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const id = paramStr(req.params.id);
     const user = await userService.getUserById(companyId, id);
     res.json({
       success: true,
@@ -46,7 +51,7 @@ export async function createUser(req: Request, res: Response, next: NextFunction
 export async function updateUser(req: Request, res: Response, next: NextFunction) {
   try {
     const companyId = req.user!.companyId;
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const id = paramStr(req.params.id);
     const user = await userService.updateUser(companyId, id, req.body, req.user!);
     res.json({
       success: true,
@@ -61,7 +66,7 @@ export async function updateUser(req: Request, res: Response, next: NextFunction
 export async function updateUserStatus(req: Request, res: Response, next: NextFunction) {
   try {
     const companyId = req.user!.companyId;
-    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const id = paramStr(req.params.id);
     const { status } = req.body;
     const user = await userService.updateUserStatus(companyId, id, status, req.user!);
     res.json({
@@ -74,12 +79,29 @@ export async function updateUserStatus(req: Request, res: Response, next: NextFu
   }
 }
 
+export async function resetUserAccess(req: Request, res: Response, next: NextFunction) {
+  try {
+    const companyId = req.user!.companyId;
+    const id = paramStr(req.params.id);
+    const result = await userService.resetUserAccess(companyId, id, req.body, req.user!);
+    res.json({
+      success: true,
+      data: result,
+      message: "User access reset successfully and active sessions revoked",
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function getRolesMatrix(_req: Request, res: Response) {
   res.json({
     success: true,
     data: {
-      roles: ["OWNER", "HR", "MANAGER", "SUPERVISOR", "EMPLOYEE"],
+      roles: ["OWNER", "HR_ADMIN", "SUPERVISOR", "DEPARTMENT_MANAGER", "EMPLOYEE"],
+      metadata: ROLE_METADATA,
       permissions: ROLE_PERMISSIONS,
+      matrix: ROLE_PERMISSIONS,
     },
   });
 }

@@ -91,57 +91,34 @@ async function runTests() {
     const healthRes = await request("GET", "/api/health");
     assert(healthRes.status === 200 && healthRes.data.success === true, "Health endpoint responds 200 OK");
 
-    // 3. Register Validation: Weak Password
-    console.log("\n--- PART 6 & 8: Registration Tests ---");
-    const weakPassRes = await request("POST", "/api/auth/register", {
-      name: "Tanishka Dhaybar",
-      companyName: testCompany,
-      email: testEmail,
-      password: "weak",
-      confirmPassword: "weak",
-    });
-    assert(weakPassRes.status === 400 && weakPassRes.data.success === false, "Rejects weak password (<8 characters)", weakPassRes.data);
-
-    // 4. Register Validation: Mismatched Password
-    const mismatchRes = await request("POST", "/api/auth/register", {
-      name: "Tanishka Dhaybar",
-      companyName: testCompany,
-      email: testEmail,
-      password: testPassword,
-      confirmPassword: "DifferentPassword123!",
-    });
-    assert(mismatchRes.status === 400 && mismatchRes.data.errors?.confirmPassword !== undefined, "Rejects mismatched confirm password", mismatchRes.data);
-
-    // 5. Successful Registration
-    const regRes = await request("POST", "/api/auth/register", {
+    // 3. Public Self-Registration Disabled (prevents privileged role auto-grant)
+    console.log("\n--- PART 6 & 8: Registration & Provisioning Tests ---");
+    const pubRegRes = await request("POST", "/api/auth/register", {
       name: "Tanishka Dhaybar",
       companyName: testCompany,
       email: testEmail,
       password: testPassword,
       confirmPassword: testPassword,
     });
-    assert(regRes.status === 201 && regRes.data.success === true, "Successfully registers company & initial OWNER user", regRes.data);
-    assert(regRes.data.data?.user?.role === "OWNER", "User assigned role OWNER");
-    assert(regRes.data.data?.user?.companyName === testCompany, "Company correctly associated with user");
-    assert(regRes.data.data?.user?.passwordHash === undefined, "passwordHash is never returned in API response");
-    assert(typeof regRes.data.data?.accessToken === "string", "Valid access token issued");
-    assert(regRes.setCookie?.includes("refreshToken") === true, "HttpOnly refresh token cookie set");
+    assert(
+      pubRegRes.status === 403 && pubRegRes.data.success === false,
+      "Blocks public self-registration from granting privileged OWNER role (403)",
+      pubRegRes.data
+    );
 
-    accessToken = regRes.data.data.accessToken;
-    userId = regRes.data.data.user.id;
-    if (regRes.setCookie) {
-      refreshCookie = regRes.setCookie.split(";")[0]!;
-    }
-
-    // 6. Duplicate Email Registration Rejection
-    const dupRes = await request("POST", "/api/auth/register", {
-      name: "Another Owner",
-      companyName: "Another Company",
-      email: testEmail,
-      password: testPassword,
-      confirmPassword: testPassword,
+    // Provision test company & OWNER directly in DB for auth flow verification
+    const createdCompany = await prisma.company.create({ data: { name: testCompany } });
+    const createdOwner = await prisma.user.create({
+      data: {
+        name: "Test Owner",
+        email: testEmail,
+        passwordHash: await hashPassword(testPassword),
+        role: UserRole.OWNER,
+        status: UserStatus.ACTIVE,
+        companyId: createdCompany.id,
+      },
     });
-    assert(dupRes.status === 409 && dupRes.data.success === false, "Rejects duplicate email registration with 409 Conflict");
+    userId = createdOwner.id;
 
     // 7. Login: Successful
     console.log("\n--- PART 6: Login Tests ---");
@@ -152,6 +129,12 @@ async function runTests() {
     assert(loginRes.status === 200 && loginRes.data.success === true, "Successfully logs in with valid credentials");
     assert(loginRes.data.data?.user?.email === testEmail.toLowerCase(), "Email normalized and matched");
     assert(loginRes.data.data?.user?.passwordHash === undefined, "Login response does not leak password hash");
+    assert(typeof loginRes.data.data?.accessToken === "string", "Valid access token issued");
+    assert(loginRes.setCookie?.includes("refreshToken") === true, "HttpOnly refresh token cookie set");
+    accessToken = loginRes.data.data.accessToken;
+    if (loginRes.setCookie) {
+      refreshCookie = loginRes.setCookie.split(";")[0]!;
+    }
 
     // 8. Login: Wrong Password (Generic error message)
     const wrongPassRes = await request("POST", "/api/auth/login", {

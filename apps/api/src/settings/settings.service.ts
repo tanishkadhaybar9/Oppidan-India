@@ -267,3 +267,40 @@ export async function updateSystemPreferences(
 
   return updated;
 }
+
+export async function getCompanyPolicies(companyId: string) {
+  const company = await prisma.company.findUnique({
+    where: { id: companyId },
+    select: { policies: true },
+  });
+  return company?.policies || {};
+}
+
+export async function updateCompanyPolicies(
+  companyId: string,
+  policies: Record<string, unknown>,
+  user?: { id: string; name: string; email: string; role: string }
+) {
+  const updated = await prisma.company.update({
+    where: { id: companyId },
+    data: { policies: policies as any },
+    select: { policies: true },
+  });
+
+  if (user) {
+    await logAudit({
+      companyId,
+      userId: user.id,
+      userName: user.name,
+      userEmail: user.email,
+      userRole: user.role,
+      action: "UPDATE",
+      module: "SETTINGS",
+      recordId: companyId,
+      description: "Updated company policies",
+      details: policies,
+    });
+  }
+
+  return updated.policies;
+}

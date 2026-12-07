@@ -7,6 +7,7 @@ const rawBaseUrl = (import.meta.env.VITE_API_BASE_URL || defaultApiUrl).trim();
 const API_BASE_URL = rawBaseUrl.endsWith("/") ? rawBaseUrl.slice(0, -1) : rawBaseUrl;
 
 let inMemoryAccessToken: string | null = null;
+let inMemoryCsrfToken: string | null = null;
 let refreshPromise: Promise<string | null> | null = null;
 const inFlightGetRequests = new Map<string, Promise<any>>();
 
@@ -16,6 +17,19 @@ export function setAccessToken(token: string | null) {
 
 export function getAccessToken(): string | null {
   return inMemoryAccessToken;
+}
+
+export function setCsrfToken(token: string | null) {
+  inMemoryCsrfToken = token;
+}
+
+function getCsrfToken(): string | null {
+  if (inMemoryCsrfToken) return inMemoryCsrfToken;
+  if (typeof document !== "undefined") {
+    const match = document.cookie.match(/(?:^|; )csrfToken=([^;]*)/);
+    if (match && match[1]) return decodeURIComponent(match[1]);
+  }
+  return null;
 }
 
 interface RequestOptions extends RequestInit {
@@ -39,6 +53,15 @@ async function executeFetch<T>(url: string, options: RequestOptions, skipAuth: b
   // Attach access token if available
   if (!skipAuth && inMemoryAccessToken) {
     requestHeaders.set("Authorization", `Bearer ${inMemoryAccessToken}`);
+  }
+
+  // Attach CSRF token for state-changing requests
+  const method = (restOptions.method || "GET").toUpperCase();
+  if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+    const csrf = getCsrfToken();
+    if (csrf && !requestHeaders.has("X-CSRF-Token")) {
+      requestHeaders.set("X-CSRF-Token", csrf);
+    }
   }
 
   let response = await fetch(url, {
@@ -66,7 +89,11 @@ async function executeFetch<T>(url: string, options: RequestOptions, skipAuth: b
           if (refreshRes.ok) {
             const refreshData = (await refreshRes.json()) as ApiResponse<{
               accessToken: string;
+              csrfToken?: string;
             }>;
+            if (refreshData.data?.csrfToken) {
+              setCsrfToken(refreshData.data.csrfToken);
+            }
             if (refreshData.data?.accessToken) {
               setAccessToken(refreshData.data.accessToken);
               return refreshData.data.accessToken;

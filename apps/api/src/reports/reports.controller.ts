@@ -9,7 +9,7 @@ export class ReportsController {
   static async getDashboard(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const companyId = req.user!.companyId;
-      const stats = await reportsService.getDashboardStats(companyId);
+      const stats = await reportsService.getDashboardStats(companyId, req.scopeContext!);
 
       res.json({
         success: true,
@@ -28,7 +28,7 @@ export class ReportsController {
       const companyId = req.user!.companyId;
       const query = reportFilterQuerySchema.parse(req.query);
 
-      const report = await reportsService.getEmployeeReport(companyId, query);
+      const report = await reportsService.getEmployeeReport(companyId, query, req.scopeContext!);
 
       res.json({
         success: true,
@@ -47,7 +47,7 @@ export class ReportsController {
       const companyId = req.user!.companyId;
       const query = reportFilterQuerySchema.parse(req.query);
 
-      const report = await reportsService.getAttendanceReport(companyId, query);
+      const report = await reportsService.getAttendanceReport(companyId, query, req.scopeContext!);
 
       res.json({
         success: true,
@@ -66,7 +66,7 @@ export class ReportsController {
       const companyId = req.user!.companyId;
       const query = reportFilterQuerySchema.parse(req.query);
 
-      const report = await reportsService.getLeaveReport(companyId, query);
+      const report = await reportsService.getLeaveReport(companyId, query, req.scopeContext!);
 
       res.json({
         success: true,
@@ -85,7 +85,7 @@ export class ReportsController {
       const companyId = req.user!.companyId;
       const query = reportFilterQuerySchema.parse(req.query);
 
-      const report = await reportsService.getAssetReport(companyId, query);
+      const report = await reportsService.getAssetReport(companyId, query, req.scopeContext!);
 
       res.json({
         success: true,
@@ -123,7 +123,7 @@ export class ReportsController {
       const companyId = req.user!.companyId;
       const query = reportFilterQuerySchema.parse(req.query);
 
-      const report = await reportsService.getTaskReport(companyId, query);
+      const report = await reportsService.getTaskReport(companyId, query, req.scopeContext!);
 
       res.json({
         success: true,
@@ -134,4 +134,3 @@ export class ReportsController {
     }
   }
 }
-

@@ -10,6 +10,8 @@ import type {
 } from "./attendance.validation.js";
 
 import { resolveEmployeeForUser } from "../utils/resolveEmployee.js";
+import { type ScopeContext, getScopedEmployeeIdFilter } from "../permissions/scope.js";
+import { logAudit } from "../audit/audit.service.js";
 
 export class AttendanceService {
   /**
@@ -320,11 +322,31 @@ export class AttendanceService {
   /**
    * Daily Attendance Log for HR/Admin with filters, pagination and summary metrics.
    */
-  static async getDailyAttendance(companyId: string, query: ListDailyAttendanceQuery) {
+  static async getDailyAttendance(
+    companyId: string,
+    query: ListDailyAttendanceQuery,
+    scopeCtx?: ScopeContext
+  ) {
     const settings = await this.getCompanySettings(companyId);
     const targetDate = query.date || AttendanceCalculationService.getLocalDateString(new Date(), settings.timezone);
     const { page, limit, departmentId, shiftId, status, search } = query;
     const skip = (page - 1) * limit;
+
+    if (
+      scopeCtx &&
+      scopeCtx.scope === "DEPARTMENT" &&
+      departmentId &&
+      !scopeCtx.managedDepartmentIds.includes(departmentId)
+    ) {
+      const err = new Error("Forbidden: You cannot access attendance outside your department.");
+      (err as unknown as { statusCode: number; code: string }).statusCode = 403;
+      (err as NodeJS.ErrnoException).code = "FORBIDDEN";
+      throw err;
+    }
+
+    const allowedEmployeeIds = scopeCtx
+      ? await getScopedEmployeeIdFilter(scopeCtx, { includeSelf: true })
+      : null;
 
     // Check and populate approved leaves for targetDate so employees on leave are never penalized as absent
     const approvedLeavesToday = await prisma.leaveRequest.findMany({
@@ -373,6 +395,9 @@ export class AttendanceService {
       attendanceDate: targetDate,
     };
 
+    if (allowedEmployeeIds !== null) {
+      where.employeeId = { in: allowedEmployeeIds };
+    }
     if (shiftId) where.shiftId = shiftId;
     if (status) where.status = status;
 
@@ -388,6 +413,12 @@ export class AttendanceService {
         }),
       };
     }
+
+    const summaryWhere: Record<string, unknown> = {
+      companyId,
+      attendanceDate: targetDate,
+      ...(allowedEmployeeIds !== null && { employeeId: { in: allowedEmployeeIds } }),
+    };
 
     const [attendances, total, summaryCounts] = await Promise.all([
       prisma.attendance.findMany({
@@ -415,7 +446,7 @@ export class AttendanceService {
       prisma.attendance.count({ where }),
       prisma.attendance.groupBy({
         by: ["status"],
-        where: { companyId, attendanceDate: targetDate },
+        where: summaryWhere,
         _count: { status: true },
       }),
     ]);
@@ -506,9 +537,20 @@ export class AttendanceService {
   /**
    * List correction requests for HR/Owner review.
    */
-  static async listCorrectionRequests(companyId: string, status?: CorrectionStatus) {
+  static async listCorrectionRequests(
+    companyId: string,
+    status?: CorrectionStatus,
+    scopeCtx?: ScopeContext
+  ) {
+    const allowedEmployeeIds = scopeCtx
+      ? await getScopedEmployeeIdFilter(scopeCtx, { includeSelf: true })
+      : null;
+
     const where: Record<string, unknown> = { companyId };
     if (status) where.status = status;
+    if (allowedEmployeeIds !== null) {
+      where.attendance = { employeeId: { in: allowedEmployeeIds } };
+    }
 
     return prisma.attendanceCorrection.findMany({
       where,
@@ -547,6 +589,13 @@ export class AttendanceService {
       const err = new Error("Correction request not found.");
       (err as unknown as { statusCode: number; code: string }).statusCode = 404;
       (err as NodeJS.ErrnoException).code = "NOT_FOUND";
+      throw err;
+    }
+
+    if (correction.requestedById === reviewerUserId) {
+      const err = new Error("Forbidden: You cannot approve or reject your own attendance correction request.");
+      (err as unknown as { statusCode: number; code: string }).statusCode = 403;
+      (err as NodeJS.ErrnoException).code = "FORBIDDEN";
       throw err;
     }
 
@@ -617,6 +666,23 @@ export class AttendanceService {
 
       return updatedCorrection;
     });
+
+    const result = await prisma.attendanceCorrection.findUnique({
+      where: { id: correctionId },
+      include: { attendance: true },
+    });
+
+    await logAudit({
+      companyId,
+      userId: reviewerUserId,
+      action: `ATTENDANCE_CORRECTION_${newStatus}`,
+      module: "ATTENDANCE",
+      recordId: correctionId,
+      description: `${newStatus} attendance correction request ${correctionId}`,
+      details: { attendanceId: correction.attendanceId, reviewNotes: reviewNotes || null },
+    });
+
+    return result!;
   }
 
   /**
@@ -696,13 +762,64 @@ export class AttendanceService {
 
       return updated;
     });
+
+    const result = await prisma.attendance.findUnique({
+      where: { id: attendanceId },
+      include: {
+        shift: true,
+        employee: { select: { id: true, name: true, employeeCode: true } },
+      },
+    });
+
+    await logAudit({
+      companyId,
+      userId: hrUserId,
+      action: "ATTENDANCE_DIRECT_CORRECTION",
+      module: "ATTENDANCE",
+      recordId: attendanceId,
+      description: `Direct attendance correction applied for record ${attendanceId}`,
+      details: { reason: input.reason },
+    });
+
+    return result!;
   }
 
   /**
-   * Weekly Attendance Report.
+   * Weekly Attendance Report (scoped by role).
    */
-  static async getWeeklyReport(companyId: string, query: WeeklyReportQuery) {
+  static async getWeeklyReport(
+    companyId: string,
+    query: WeeklyReportQuery,
+    scopeCtx?: ScopeContext
+  ) {
     const { startDate, endDate, departmentId, shiftId, employeeId } = query;
+
+    if (
+      scopeCtx &&
+      scopeCtx.scope === "DEPARTMENT" &&
+      departmentId &&
+      !scopeCtx.managedDepartmentIds.includes(departmentId)
+    ) {
+      const err = new Error("Forbidden: You cannot access attendance reports outside your department.");
+      (err as unknown as { statusCode: number; code: string }).statusCode = 403;
+      (err as NodeJS.ErrnoException).code = "FORBIDDEN";
+      throw err;
+    }
+
+    const allowedEmployeeIds = scopeCtx
+      ? await getScopedEmployeeIdFilter(scopeCtx, { includeSelf: true })
+      : null;
+
+    if (
+      employeeId &&
+      allowedEmployeeIds !== null &&
+      !allowedEmployeeIds.includes(employeeId)
+    ) {
+      const err = new Error("Forbidden: You are not authorized to view this employee's attendance report.");
+      (err as unknown as { statusCode: number; code: string }).statusCode = 403;
+      (err as NodeJS.ErrnoException).code = "FORBIDDEN";
+      throw err;
+    }
 
     const where: Record<string, unknown> = {
       companyId,
@@ -710,7 +827,11 @@ export class AttendanceService {
     };
 
     if (shiftId) where.shiftId = shiftId;
-    if (employeeId) where.employeeId = employeeId;
+    if (employeeId) {
+      where.employeeId = employeeId;
+    } else if (allowedEmployeeIds !== null) {
+      where.employeeId = { in: allowedEmployeeIds };
+    }
     if (departmentId) {
       where.employee = { departmentId };
     }

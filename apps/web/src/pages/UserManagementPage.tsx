@@ -24,7 +24,7 @@ import { listEmployees } from "../services/employeeService";
 import type { UserItem, UserRole, UserStatus, CreateUserPayload } from "../types/users";
 import type { EmployeeSummary } from "../types/employee";
 
-const ROLES: UserRole[] = ["OWNER", "HR", "MANAGER", "SUPERVISOR", "EMPLOYEE"];
+const ROLES: UserRole[] = ["OWNER", "HR_ADMIN", "SUPERVISOR", "DEPARTMENT_MANAGER", "EMPLOYEE"];
 
 export const UserManagementPage: React.FC = () => {
   const { user: currentUser } = useAuth();
@@ -217,9 +217,9 @@ export const UserManagementPage: React.FC = () => {
     switch (role) {
       case "OWNER":
         return "bg-rose-50 text-rose-700 border-rose-200";
-      case "HR":
+      case "HR_ADMIN":
         return "bg-[#fff0e8] text-[#f47b5b] border-[#eadbd2]";
-      case "MANAGER":
+      case "DEPARTMENT_MANAGER":
         return "bg-indigo-50 text-indigo-700 border-indigo-200";
       case "SUPERVISOR":
         return "bg-amber-50 text-amber-700 border-amber-200";
@@ -621,8 +621,9 @@ export const UserManagementPage: React.FC = () => {
                   <label className="block text-xs font-semibold text-[#252525] mb-1">Role *</label>
                   <select
                     value={editForm.role}
+                    disabled={editingUser.id === currentUser?.id}
                     onChange={(e) => setEditForm({ ...editForm, role: e.target.value as UserRole })}
-                    className="w-full px-3.5 py-2 rounded-xl border border-[#eadbd2] text-xs text-[#252525] bg-[#fffcfb] focus:outline-none focus:border-[#f47b5b]"
+                    className="w-full px-3.5 py-2 rounded-xl border border-[#eadbd2] text-xs text-[#252525] bg-[#fffcfb] focus:outline-none focus:border-[#f47b5b] disabled:opacity-60"
                   >
                     {ROLES.map((r) => (
                       <option key={r} value={r}>

@@ -23,6 +23,8 @@ import healthRoutes from "./health/health.routes.js";
 import { errorHandler, notFoundHandler } from "./middleware/errorHandler.js";
 import { generalRateLimiter } from "./middleware/rateLimiter.js";
 import { requestProfiler } from "./middleware/requestProfiler.js";
+import { csrfProtection } from "./middleware/csrf.js";
+import { openApiSpec } from "./docs/openapi.js";
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -54,7 +56,7 @@ app.use(
     },
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
+    allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "X-CSRF-Token"],
   })
 );
 
@@ -64,9 +66,32 @@ app.use(requestProfiler);
 // General request rate limiter
 app.use(generalRateLimiter);
 
-// Body and Cookie Parsers
+// Body, Cookie, and CSRF Parsers/Protection
 app.use(express.json());
 app.use(cookieParser(process.env.COOKIE_SECRET));
+app.use(csrfProtection);
+
+// Swagger / OpenAPI Documentation
+app.get("/api/docs.json", (_req, res) => {
+  res.json(openApiSpec);
+});
+app.get("/api/docs", (_req, res) => {
+  res.setHeader("Content-Type", "text/html");
+  res.send(`<!doctype html>
+<html>
+  <head>
+    <title>Pioneer ERMS API Docs</title>
+    <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css" />
+  </head>
+  <body>
+    <div id="swagger-ui"></div>
+    <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+    <script>
+      window.onload = () => SwaggerUIBundle({ url: '/api/docs.json', dom_id: '#swagger-ui' });
+    </script>
+  </body>
+</html>`);
+});
 
 // Health & Diagnostics
 app.use("/api/health", healthRoutes);

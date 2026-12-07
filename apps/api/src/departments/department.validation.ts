@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { UserStatus } from "../generated/prisma/client.js";
+import { optionalUuid, nullableUuid } from "../utils/validation.js";
 
 export const createDepartmentSchema = z.object({
   name: z
@@ -8,6 +9,7 @@ export const createDepartmentSchema = z.object({
     .trim()
     .min(2, "Department name must be at least 2 characters")
     .max(100, "Department name cannot exceed 100 characters"),
+  managerId: optionalUuid,
 });
 
 export const updateDepartmentSchema = z.object({
@@ -18,6 +20,7 @@ export const updateDepartmentSchema = z.object({
     .max(100, "Department name cannot exceed 100 characters")
     .optional(),
   status: z.enum([UserStatus.ACTIVE, UserStatus.INACTIVE]).optional(),
+  managerId: nullableUuid,
 });
 
 export type CreateDepartmentInput = z.infer<typeof createDepartmentSchema>;

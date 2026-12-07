@@ -61,7 +61,7 @@ export function PayrollDashboardPage() {
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
-  const canManage = ["OWNER", "HR", "MANAGER"].includes(user?.role || "");
+  const canManage = ["OWNER", "HR_ADMIN"].includes(user?.role || "");
 
   const years = Array.from({ length: 5 }, (_, i) => now.getFullYear() - 2 + i);
 

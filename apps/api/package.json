@@ -9,6 +9,7 @@
     "start": "node dist/server.js",
     "prisma:seed": "tsx prisma/seed.ts",
     "test": "tsx test-auth.ts",
+    "test:rbac": "tsx test-rbac-security.ts",
     "test:week2": "tsx test-week2.ts",
     "test:week3": "tsx test-week3.ts",
     "test:week4": "tsx test-week4.ts",

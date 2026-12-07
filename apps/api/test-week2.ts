@@ -114,7 +114,7 @@ async function runWeek2Tests() {
         email: `hr.alpha.${timestamp}@oppidan.test`,
         passwordHash: "dummyhash",
         name: "HR Alpha",
-        role: UserRole.HR,
+        role: UserRole.HR_ADMIN,
         status: UserStatus.ACTIVE,
         companyId: companyAId,
       },

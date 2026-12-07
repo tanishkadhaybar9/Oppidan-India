@@ -46,7 +46,7 @@ export function TaskDashboardPage() {
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
-  const canManage = ["OWNER", "HR", "MANAGER", "SUPERVISOR"].includes(user?.role || "");
+  const canManage = ["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER"].includes(user?.role || "");
 
   const loadDashboardData = useCallback(async () => {
     setLoading(true);

@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { authenticate } from "../middleware/authenticate.js";
-import { requirePermission } from "../middleware/authorize.js";
+import { requirePermission, requireAnyPermission } from "../middleware/authorize.js";
 import { Permission } from "../permissions/permissions.js";
 import { AssetController } from "./asset.controller.js";
 
@@ -51,7 +51,7 @@ router.patch(
 // ─── Asset Inventory CRUD ──────────────────────────────────────────────────
 router.get(
   "/",
-  requirePermission(Permission.ASSET_READ_OWN),
+  requireAnyPermission(Permission.ASSET_READ, Permission.ASSET_READ_OWN),
   AssetController.list
 );
 
@@ -63,7 +63,7 @@ router.post(
 
 router.get(
   "/:id",
-  requirePermission(Permission.ASSET_READ_OWN),
+  requireAnyPermission(Permission.ASSET_READ, Permission.ASSET_READ_OWN),
   AssetController.getById
 );
 

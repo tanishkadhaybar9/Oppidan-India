@@ -6,13 +6,22 @@ import {
   listShiftAssignmentsQuerySchema,
 } from "./shiftAssignment.validation.js";
 
+function paramStr(param: string | string[] | undefined): string {
+  if (Array.isArray(param)) return param[0] || "";
+  return param || "";
+}
+
 export class ShiftAssignmentController {
   static async list(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const companyId = req.user!.companyId;
       const query = listShiftAssignmentsQuerySchema.parse(req.query);
 
-      const assignments = await ShiftAssignmentService.listAssignments(companyId, query);
+      const assignments = await ShiftAssignmentService.listAssignments(
+        companyId,
+        query,
+        req.scopeContext!
+      );
 
       res.status(200).json({
         success: true,
@@ -27,9 +36,12 @@ export class ShiftAssignmentController {
   static async getEmployeeShift(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const companyId = req.user!.companyId;
-      const employeeId = req.params.employeeId as string;
+      const employeeId = paramStr(req.params.employeeId);
 
-      const assignment = await ShiftAssignmentService.getEmployeeCurrentShift(companyId, employeeId);
+      const assignment = await ShiftAssignmentService.getEmployeeCurrentShift(
+        companyId,
+        employeeId
+      );
 
       res.status(200).json({
         success: true,
@@ -50,7 +62,8 @@ export class ShiftAssignmentController {
       const assignment = await ShiftAssignmentService.createAssignment(
         companyId,
         validatedInput,
-        userId
+        userId,
+        req.scopeContext!
       );
 
       res.status(201).json({
@@ -66,13 +79,14 @@ export class ShiftAssignmentController {
   static async update(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const companyId = req.user!.companyId;
-      const assignmentId = req.params.id as string;
+      const assignmentId = paramStr(req.params.id);
       const validatedInput = updateShiftAssignmentSchema.parse(req.body);
 
       const assignment = await ShiftAssignmentService.updateAssignment(
         companyId,
         assignmentId,
-        validatedInput
+        validatedInput,
+        req.scopeContext!
       );
 
       res.status(200).json({

@@ -67,7 +67,7 @@ export function AllTasksPage() {
   const [deletingTask, setDeletingTask] = useState<Task | null>(null);
   const [submittingDelete, setSubmittingDelete] = useState<boolean>(false);
 
-  const canManage = ["OWNER", "HR", "MANAGER", "SUPERVISOR"].includes(user?.role || "");
+  const canManage = ["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER"].includes(user?.role || "");
 
   const loadData = useCallback(async () => {
     setLoading(true);

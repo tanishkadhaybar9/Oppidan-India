@@ -10,8 +10,8 @@ datasource db {
 
 enum UserRole {
   OWNER
-  HR
-  MANAGER
+  HR_ADMIN
+  DEPARTMENT_MANAGER
   SUPERVISOR
   EMPLOYEE
 }
@@ -80,11 +80,13 @@ model Company {
   workingDays String[] @default(["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY"])
   workStartTime String @default("09:00")
   workEndTime   String @default("18:00")
+  policies      Json?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt @default(now())
 
   employees             Employee[]
   departments           Department[]
+  departmentMemberships DepartmentMembership[]
   designations          Designation[]
   employmentHistories   EmploymentHistory[]
   users                 User[]
@@ -118,19 +120,43 @@ model Company {
 }
 
 model Department {
-  id        String     @id @default(uuid())
-  name      String
-  status    UserStatus @default(ACTIVE)
-  companyId String
-  company   Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  employees Employee[]
-  tasks     Task[]
-  payrolls  Payroll[]
-  createdAt DateTime   @default(now())
-  updatedAt DateTime   @updatedAt
+  id          String                 @id @default(uuid())
+  name        String
+  status      UserStatus             @default(ACTIVE)
+  companyId   String
+  company     Company                @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  managerId   String?
+  manager     Employee?              @relation("DepartmentManager", fields: [managerId], references: [id], onDelete: SetNull)
+  employees   Employee[]
+  memberships DepartmentMembership[]
+  tasks       Task[]
+  payrolls    Payroll[]
+  createdAt   DateTime               @default(now())
+  updatedAt   DateTime               @updatedAt
 
   @@unique([companyId, name])
   @@index([companyId])
+  @@index([managerId])
+}
+
+model DepartmentMembership {
+  id           String     @id @default(uuid())
+  companyId    String
+  company      Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  departmentId String
+  department   Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  employeeId   String
+  employee     Employee   @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  role         String     @default("MEMBER") // MEMBER, MANAGER, LEAD
+  isPrimary    Boolean    @default(true)
+  assignedAt   DateTime   @default(now())
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@unique([departmentId, employeeId])
+  @@index([companyId])
+  @@index([departmentId])
+  @@index([employeeId])
 }
 
 model Designation {
@@ -150,11 +176,14 @@ model Designation {
 
 model Employee {
   id           String           @id @default(uuid())
-  employeeCode String
-  name         String
-  email        String
-  role         String           @default("EMPLOYEE")
-  status       EmploymentStatus @default(ACTIVE)
+  employeeCode     String
+  name             String
+  email            String
+  phone            String?
+  address          String?
+  emergencyContact String?
+  role             String           @default("EMPLOYEE")
+  status           EmploymentStatus @default(ACTIVE)
   companyId    String
   company      Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
   
@@ -170,6 +199,9 @@ model Employee {
   supervisorId String?
   supervisor   Employee?        @relation("SupervisorToSubordinates", fields: [supervisorId], references: [id], onDelete: SetNull)
   subordinates Employee[]       @relation("SupervisorToSubordinates")
+
+  managedDepartments    Department[]           @relation("DepartmentManager")
+  departmentMemberships DepartmentMembership[]
 
   joiningDate   DateTime          @default(now())
   deactivatedAt DateTime?
@@ -222,18 +254,63 @@ model EmploymentHistory {
   @@index([companyId])
 }
 
+model Role {
+  id              String           @id @default(uuid())
+  code            UserRole         @unique
+  name            String
+  description     String?
+  scope           String           @default("OWN")
+  isSystem        Boolean          @default(true)
+  users           User[]
+  rolePermissions RolePermission[]
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+}
+
+model Permission {
+  id              String           @id @default(uuid())
+  code            String           @unique
+  module          String
+  action          String
+  description     String?
+  rolePermissions RolePermission[]
+  createdAt       DateTime         @default(now())
+
+  @@index([module])
+}
+
+model RolePermission {
+  id           String     @id @default(uuid())
+  roleId       String
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permissionId String
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+  scope        String     @default("OWN")
+  createdAt    DateTime   @default(now())
+
+  @@unique([roleId, permissionId])
+  @@index([roleId])
+  @@index([permissionId])
+}
+
 model User {
-  id             String              @id @default(uuid())
-  name           String
-  email          String              @unique
-  passwordHash   String
-  role           UserRole            @default(EMPLOYEE)
-  status         UserStatus          @default(ACTIVE)
-  companyId      String
-  company        Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  employee       Employee?
-  historyChanges EmploymentHistory[]
-  refreshTokens  RefreshToken[]
+  id                  String              @id @default(uuid())
+  name                String
+  email               String              @unique
+  passwordHash        String
+  role                UserRole            @default(EMPLOYEE)
+  roleId              String?
+  roleRef             Role?               @relation(fields: [roleId], references: [id], onDelete: SetNull)
+  status              UserStatus          @default(ACTIVE)
+  companyId           String
+  company             Company             @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  failedLoginAttempts Int                 @default(0)
+  lockedUntil         DateTime?
+  passwordChangedAt   DateTime?
+  employee            Employee?
+  historyChanges      EmploymentHistory[]
+  refreshTokens       RefreshToken[]
+  passwordResetTokens PasswordResetToken[]
 
   assignedShifts         ShiftAssignment[]
   correctionRequests     AttendanceCorrection[] @relation("CorrectionRequestedBy")
@@ -266,15 +343,31 @@ model User {
 }
 
 model RefreshToken {
-  id        String   @id @default(uuid())
-  tokenHash String   @unique
+  id        String    @id @default(uuid())
+  tokenHash String    @unique
   userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   expiresAt DateTime
-  revoked   Boolean  @default(false)
-  createdAt DateTime @default(now())
+  revoked   Boolean   @default(false)
+  revokedAt DateTime?
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime  @default(now())
 
   @@index([userId])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid())
+  tokenHash String    @unique
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
 }
 
 // =========================================================================
@@ -543,9 +636,13 @@ model LeaveRequest {
   endHalfDay         Boolean               @default(false)
   days               Float                 // Calculated business days (excluding weekends & holidays)
   reason             String
-  status             LeaveStatus           @default(PENDING_SUPERVISOR)
-  currentStage       String                @default("SUPERVISOR") // SUPERVISOR, MANAGER, HR, COMPLETED
-  
+  status                  LeaveStatus           @default(PENDING_SUPERVISOR)
+  currentStage            String                @default("SUPERVISOR") // SUPERVISOR, MANAGER, HR, COMPLETED
+  managerRecommendation   String?               // RECOMMEND_APPROVE, RECOMMEND_REJECT
+  managerComments         String?
+  managerRecommendedById  String?
+  managerRecommendedAt    DateTime?
+
   rejectionReason    String?
   cancellationReason String?
   cancelledAt        DateTime?

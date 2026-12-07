@@ -2,6 +2,8 @@ import "dotenv/config";
 import http from "http";
 import app from "./src/server.js";
 import { prisma } from "./src/lib/prisma.js";
+import { generateAccessToken } from "./src/utils/jwt.js";
+import { UserRole, UserStatus } from "./src/generated/prisma/client.js";
 
 let server: http.Server | undefined;
 let baseUrl = "http://localhost:5000";
@@ -49,16 +51,28 @@ async function main() {
   const email = `owner-${ts}@testcorp.com`;
   const password = "TestPass@123";
 
-  // 1. Register
-  console.log("\n--- 1. REGISTRATION & LOGIN ---");
-  const regRes = await request("POST", "/api/auth/register", {
-    name: "Test Owner", email, password,
-    confirmPassword: password,
-    companyName: `TestCorp ${ts}`,
+  // 1. Setup Owner fixture (public self-registration is disabled for security)
+  console.log("\n--- 1. SETUP OWNER FIXTURE ---");
+  const company = await prisma.company.create({
+    data: { name: `TestCorp ${ts}` },
   });
-  if (!regRes.success || !regRes.data?.accessToken) fail("Registration failed", regRes);
-  const token = regRes.data.accessToken;
-  log("Registered & got token", { email });
+  const owner = await prisma.user.create({
+    data: {
+      name: "Test Owner",
+      email,
+      passwordHash: "fixture-hash",
+      role: UserRole.OWNER,
+      status: UserStatus.ACTIVE,
+      companyId: company.id,
+    },
+  });
+  const token = generateAccessToken({
+    userId: owner.id,
+    email: owner.email,
+    role: owner.role,
+    companyId: owner.companyId,
+  });
+  log("Created owner fixture & token", { email });
 
   // 2. Leave Types
   console.log("\n--- 2. LEAVE TYPES ---");

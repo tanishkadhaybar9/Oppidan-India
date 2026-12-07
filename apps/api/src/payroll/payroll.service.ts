@@ -1,12 +1,15 @@
 import { prisma } from "../lib/prisma.js";
 import { Prisma } from "../generated/prisma/client.js";
 import { UserRole, UserStatus, PayrollStatus, SalaryFrequency } from "./payroll.types.js";
+import { logAudit } from "../audit/audit.service.js";
+import { Permission, hasPermission } from "../permissions/permissions.js";
 import type {
   CreateSalaryStructureInput,
   UpdateSalaryStructureInput,
   PreviewPayrollQuery,
   ProcessPayrollInput,
   UpdatePayrollStatusInput,
+  UpdatePayrollDraftInput,
   ListSalaryStructuresQuery,
   ListPayrollsQuery,
 } from "./payroll.validation.js";
@@ -322,7 +325,10 @@ export class PayrollService {
     requestingEmployeeId?: string
   ) {
     if (userRole === UserRole.EMPLOYEE && requestingEmployeeId !== employeeId) {
-      throw createError("You are only authorized to view your own salary structure.", 403);
+      throw createError("Forbidden: You are only authorized to view your own salary structure.", 403);
+    }
+    if (userRole === UserRole.SUPERVISOR || userRole === UserRole.DEPARTMENT_MANAGER) {
+      throw createError("Forbidden: You are not authorized to access salary structures.", 403);
     }
 
     const structure = await prisma.salaryStructure.findFirst({
@@ -427,6 +433,19 @@ export class PayrollService {
 
       return structure;
     });
+
+    await logAudit({
+      companyId,
+      userId: actorUserId,
+      action: "SALARY_STRUCTURE_CREATED",
+      module: "PAYROLL",
+      recordId: data.employeeId,
+      description: `Created salary structure for employee ${employee.name} (${employee.employeeCode})`,
+    });
+
+    return prisma.salaryStructure.findFirst({
+      where: { companyId, employeeId: data.employeeId, status: UserStatus.ACTIVE },
+    });
   }
 
   /**
@@ -502,6 +521,17 @@ export class PayrollService {
 
       return updated;
     });
+
+    await logAudit({
+      companyId,
+      userId: actorUserId,
+      action: "SALARY_STRUCTURE_UPDATED",
+      module: "PAYROLL",
+      recordId: id,
+      description: `Updated salary structure ${id}`,
+    });
+
+    return prisma.salaryStructure.findUnique({ where: { id } });
   }
 
   /**
@@ -691,7 +721,7 @@ export class PayrollService {
             departmentId: empRecord?.departmentId || null,
             month,
             year,
-            status: PayrollStatus.PROCESSED,
+            status: PayrollStatus.DRAFT,
             basicSalary: item.basicSalary,
             hra: item.hra,
             conveyance: item.conveyance,
@@ -731,11 +761,99 @@ export class PayrollService {
       }
     });
 
+    await logAudit({
+      companyId,
+      userId: actorUserId,
+      action: "PAYROLL_DRAFT_CREATED",
+      module: "PAYROLL",
+      recordId: `${year}-${month}`,
+      description: `Created ${processedPayrolls.length} payroll draft(s) for ${month}/${year}`,
+      details: { month, year, count: processedPayrolls.length },
+    });
+
     return {
-      message: `Successfully processed payroll for ${processedPayrolls.length} employee(s).`,
+      message: `Successfully created ${processedPayrolls.length} payroll draft(s) for review.`,
       count: processedPayrolls.length,
       payrolls: processedPayrolls,
     };
+  }
+
+  /**
+   * Edit a payroll draft before finalization (HR_ADMIN only).
+   */
+  async updatePayrollDraft(
+    companyId: string,
+    id: string,
+    data: UpdatePayrollDraftInput,
+    actorUserId: string
+  ) {
+    const payroll = await prisma.payroll.findFirst({
+      where: { id, companyId },
+    });
+    if (!payroll) {
+      throw createError("Payroll record not found", 404);
+    }
+    if (payroll.status !== PayrollStatus.DRAFT) {
+      throw createError(
+        `Cannot modify payroll in '${payroll.status}' status. Only DRAFT payrolls can be edited.`,
+        409
+      );
+    }
+
+    const basicSalary = data.basicSalary ?? Number(payroll.basicSalary);
+    const hra = data.hra ?? Number(payroll.hra);
+    const conveyance = data.conveyance ?? Number(payroll.conveyance);
+    const medical = data.medical ?? Number(payroll.medical);
+    const special = data.special ?? Number(payroll.special);
+    const otherAllowances = data.otherAllowances ?? Number(payroll.otherAllowances);
+
+    const pfDeduction = data.pfDeduction ?? Number(payroll.pfDeduction);
+    const ptDeduction = data.ptDeduction ?? Number(payroll.ptDeduction);
+    const tdsDeduction = data.tdsDeduction ?? Number(payroll.tdsDeduction);
+    const unpaidLeaveDeduction = data.unpaidLeaveDeduction ?? Number(payroll.unpaidLeaveDeduction);
+    const otherDeductions = data.otherDeductions ?? Number(payroll.otherDeductions);
+
+    const grossSalary = basicSalary + hra + conveyance + medical + special + otherAllowances;
+    const totalDeductions = pfDeduction + ptDeduction + tdsDeduction + unpaidLeaveDeduction + otherDeductions;
+    const netSalary = Math.max(0, grossSalary - totalDeductions);
+
+    const updated = await prisma.payroll.update({
+      where: { id },
+      data: {
+        basicSalary,
+        hra,
+        conveyance,
+        medical,
+        special,
+        otherAllowances,
+        grossSalary,
+        pfDeduction,
+        ptDeduction,
+        tdsDeduction,
+        unpaidLeaveDeduction,
+        otherDeductions,
+        totalDeductions,
+        netSalary,
+        ...(data.paymentMethod && { paymentMethod: data.paymentMethod }),
+        ...(data.remarks !== undefined && { remarks: data.remarks }),
+      },
+      include: {
+        employee: { select: { id: true, name: true, employeeCode: true } },
+        payslip: true,
+      },
+    });
+
+    await logAudit({
+      companyId,
+      userId: actorUserId,
+      action: "PAYROLL_DRAFT_UPDATED",
+      module: "PAYROLL",
+      recordId: id,
+      description: `Updated payroll draft ${payroll.payrollCode}`,
+      details: { netSalary },
+    });
+
+    return updated;
   }
 
   /**
@@ -750,8 +868,9 @@ export class PayrollService {
     const { search, month, year, departmentId, employeeId, status, page, limit } = query;
     const skip = (page - 1) * limit;
 
-    // Role scope: Employees can only view own payroll
+    // Role scope: Employees can only view own finalized payroll
     let targetEmployeeId = employeeId;
+    let statusFilter = status;
     if (userRole === UserRole.EMPLOYEE) {
       if (!requestingEmployeeId) {
         throw createError("Employee profile not linked to user account.", 403);
@@ -763,7 +882,9 @@ export class PayrollService {
       companyId,
       ...(month && { month }),
       ...(year && { year }),
-      ...(status && { status }),
+      ...(userRole === UserRole.EMPLOYEE
+        ? { status: { in: [PayrollStatus.APPROVED, PayrollStatus.PAID] } }
+        : statusFilter && { status: statusFilter }),
       ...(departmentId && { departmentId }),
       ...(targetEmployeeId && { employeeId: targetEmployeeId }),
       ...(search && {
@@ -842,27 +963,52 @@ export class PayrollService {
       throw createError("Payroll record not found", 404);
     }
 
-    if (userRole === UserRole.EMPLOYEE && requestingEmployeeId !== payroll.employeeId) {
-      throw createError("You are only authorized to view your own payroll record.", 403);
+    if (userRole === UserRole.EMPLOYEE) {
+      if (requestingEmployeeId !== payroll.employeeId) {
+        throw createError("Forbidden: You are only authorized to view your own payroll record.", 403);
+      }
+      if (![PayrollStatus.APPROVED, PayrollStatus.PAID].includes(payroll.status)) {
+        throw createError("Forbidden: Unfinalized payroll drafts are not visible until approved.", 403);
+      }
     }
 
     return payroll;
   }
 
   /**
-   * Update Payroll status (e.g. approve or mark as paid)
+   * Update Payroll status:
+   * - HR_ADMIN (PAYROLL_DRAFT_MANAGE) can submit DRAFT -> PROCESSED or CANCELLED
+   * - OWNER (PAYROLL_FINALIZE) can review & finalize PROCESSED/DRAFT -> APPROVED -> PAID
    */
   async updatePayrollStatus(
     companyId: string,
     id: string,
     data: UpdatePayrollStatusInput,
-    actorUserId: string
+    actorUserId: string,
+    actorRole?: UserRole
   ) {
     const payroll = await prisma.payroll.findFirst({
       where: { id, companyId },
     });
     if (!payroll) {
       throw createError("Payroll record not found", 404);
+    }
+
+    const isFinalizingStatus =
+      data.status === PayrollStatus.APPROVED || data.status === PayrollStatus.PAID;
+
+    if (isFinalizingStatus && actorRole && !hasPermission(actorRole, Permission.PAYROLL_FINALIZE)) {
+      throw createError(
+        "Forbidden: You do not have authorized reviewer permission to finalize payroll.",
+        403
+      );
+    }
+
+    if (!isFinalizingStatus && actorRole && !hasPermission(actorRole, Permission.PAYROLL_DRAFT_MANAGE)) {
+      throw createError(
+        "Forbidden: Only HR Admin can modify draft payroll submission status.",
+        403
+      );
     }
 
     const updateData: Prisma.PayrollUpdateInput = {
@@ -879,7 +1025,7 @@ export class PayrollService {
       ...(data.remarks && { remarks: data.remarks }),
     };
 
-    return prisma.payroll.update({
+    const updated = await prisma.payroll.update({
       where: { id },
       data: updateData,
       include: {
@@ -887,10 +1033,23 @@ export class PayrollService {
         payslip: true,
       },
     });
+
+    await logAudit({
+      companyId,
+      userId: actorUserId,
+      userRole: actorRole,
+      action: isFinalizingStatus ? "PAYROLL_FINALIZED" : "PAYROLL_STATUS_UPDATED",
+      module: "PAYROLL",
+      recordId: id,
+      description: `Payroll ${payroll.payrollCode} status changed from ${payroll.status} to ${data.status}`,
+      details: { previousStatus: payroll.status, newStatus: data.status },
+    });
+
+    return updated;
   }
 
   /**
-   * Get employee payslips
+   * Get employee finalized payslips (APPROVED or PAID only).
    */
   async getEmployeePayslips(companyId: string, employeeId: string) {
     const payslips = await prisma.payslip.findMany({
@@ -898,7 +1057,7 @@ export class PayrollService {
         payroll: {
           companyId,
           employeeId,
-          status: { in: [PayrollStatus.PROCESSED, PayrollStatus.APPROVED, PayrollStatus.PAID] },
+          status: { in: [PayrollStatus.APPROVED, PayrollStatus.PAID] },
         },
       },
       include: {

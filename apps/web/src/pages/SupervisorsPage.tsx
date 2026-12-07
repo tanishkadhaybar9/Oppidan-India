@@ -32,7 +32,7 @@ import {
 
 export const SupervisorsPage: React.FC = () => {
   const { user } = useAuth();
-  const canManage = user?.role === "OWNER" || user?.role === "HR" || user?.role === "MANAGER";
+  const canManage = user?.role === "OWNER" || user?.role === "HR_ADMIN";
 
   const [hierarchyData, setHierarchyData] = useState<SupervisorHierarchyResponse | null>(null);
   const [departments, setDepartments] = useState<Department[]>([]);

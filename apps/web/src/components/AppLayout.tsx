@@ -34,15 +34,17 @@ import {
   CreditCard,
   Activity,
   Bell,
+  User,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
+import type { UserRole } from "../types/auth";
 import { NotificationBell } from "./NotificationBell";
 
 interface NavItem {
   label: string;
   path: string;
   icon: React.ReactNode;
-  roles?: string[];
+  roles?: UserRole[];
 }
 
 interface NavSection {
@@ -59,51 +61,56 @@ const navSections: NavSection[] = [
         path: "/dashboard",
         icon: <LayoutDashboard className="w-4 h-4" />,
       },
+      {
+        label: "My Profile",
+        path: "/profile",
+        icon: <User className="w-4 h-4" />,
+      },
     ],
   },
   {
-    title: "Employees",
+    title: "Employees & Org",
     items: [
       {
         label: "Employee Directory",
         path: "/employees",
         icon: <Users className="w-4 h-4" />,
-        roles: ["OWNER", "HR", "MANAGER", "SUPERVISOR"],
+        roles: ["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"],
       },
       {
         label: "Add Employee",
         path: "/employees/new",
         icon: <UserPlus className="w-4 h-4" />,
-        roles: ["OWNER", "HR"],
+        roles: ["OWNER", "HR_ADMIN"],
       },
       {
         label: "Departments",
         path: "/departments",
         icon: <Building2 className="w-4 h-4" />,
-        roles: ["OWNER", "HR", "MANAGER"],
+        roles: ["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER"],
       },
       {
         label: "Designations",
         path: "/designations",
         icon: <Briefcase className="w-4 h-4" />,
-        roles: ["OWNER", "HR"],
+        roles: ["OWNER", "HR_ADMIN"],
       },
       {
         label: "Supervisors",
         path: "/employees/supervisors",
         icon: <UserCheck className="w-4 h-4" />,
-        roles: ["OWNER", "HR", "MANAGER", "SUPERVISOR"],
+        roles: ["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"],
       },
     ],
   },
   {
-    title: "Attendance",
+    title: "Attendance & Shifts",
     items: [
       {
-        label: "Attendance Dashboard",
+        label: "Attendance Overview",
         path: "/attendance",
         icon: <CalendarCheck className="w-4 h-4" />,
-        roles: ["OWNER", "HR", "MANAGER", "SUPERVISOR"],
+        roles: ["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"],
       },
       {
         label: "My Attendance",
@@ -114,25 +121,25 @@ const navSections: NavSection[] = [
         label: "Shift Management",
         path: "/attendance/shifts",
         icon: <Layers className="w-4 h-4" />,
-        roles: ["OWNER", "HR", "MANAGER"],
+        roles: ["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER"],
       },
       {
         label: "Shift Assignments",
         path: "/attendance/assignments",
         icon: <Users className="w-4 h-4" />,
-        roles: ["OWNER", "HR", "MANAGER", "SUPERVISOR"],
+        roles: ["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"],
       },
       {
         label: "Attendance Corrections",
         path: "/attendance/corrections",
         icon: <FileEdit className="w-4 h-4" />,
-        roles: ["OWNER", "HR"],
+        roles: ["OWNER", "HR_ADMIN"],
       },
       {
         label: "Attendance Reports",
         path: "/attendance/reports",
         icon: <BarChart2 className="w-4 h-4" />,
-        roles: ["OWNER", "HR", "MANAGER", "SUPERVISOR"],
+        roles: ["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"],
       },
     ],
   },
@@ -163,19 +170,19 @@ const navSections: NavSection[] = [
         label: "Leave Approvals",
         path: "/leave/approvals",
         icon: <CheckSquare className="w-4 h-4" />,
-        roles: ["OWNER", "HR", "MANAGER", "SUPERVISOR"],
+        roles: ["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"],
       },
       {
         label: "Leave Types",
         path: "/leave/types",
         icon: <FileText className="w-4 h-4" />,
-        roles: ["OWNER", "HR"],
+        roles: ["OWNER", "HR_ADMIN"],
       },
       {
         label: "Leave Balances",
         path: "/leave/balances",
         icon: <Wallet className="w-4 h-4" />,
-        roles: ["OWNER", "HR"],
+        roles: ["OWNER", "HR_ADMIN"],
       },
       {
         label: "Holiday Calendar",
@@ -196,7 +203,7 @@ const navSections: NavSection[] = [
         label: "Asset Inventory",
         path: "/assets/inventory",
         icon: <Monitor className="w-4 h-4" />,
-        roles: ["OWNER", "HR", "MANAGER", "SUPERVISOR"],
+        roles: ["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"],
       },
       {
         label: "My Assets",
@@ -207,13 +214,13 @@ const navSections: NavSection[] = [
         label: "Maintenance",
         path: "/assets/maintenance",
         icon: <Wrench className="w-4 h-4" />,
-        roles: ["OWNER", "HR", "MANAGER", "SUPERVISOR"],
+        roles: ["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"],
       },
       {
         label: "Add Asset",
         path: "/assets/new",
         icon: <PlusCircle className="w-4 h-4" />,
-        roles: ["OWNER", "HR"],
+        roles: ["OWNER"],
       },
     ],
   },
@@ -231,34 +238,34 @@ const navSections: NavSection[] = [
         icon: <CheckSquare className="w-4 h-4" />,
       },
       {
-        label: "All Tasks",
+        label: "Team Tasks",
         path: "/tasks/list",
         icon: <Layers className="w-4 h-4" />,
-        roles: ["OWNER", "HR", "MANAGER", "SUPERVISOR"],
+        roles: ["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"],
       },
       {
         label: "Create Task",
         path: "/tasks/new",
         icon: <PlusCircle className="w-4 h-4" />,
-        roles: ["OWNER", "HR", "MANAGER", "SUPERVISOR"],
+        roles: ["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER"],
       },
       {
         label: "Task Assignments",
         path: "/tasks/assignments",
         icon: <Users className="w-4 h-4" />,
-        roles: ["OWNER", "HR", "MANAGER", "SUPERVISOR"],
+        roles: ["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER"],
       },
       {
         label: "Review Queue",
         path: "/tasks/reviews",
         icon: <UserCheck className="w-4 h-4" />,
-        roles: ["OWNER", "HR", "MANAGER", "SUPERVISOR"],
+        roles: ["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"],
       },
       {
         label: "Task Analytics",
         path: "/tasks/analytics",
         icon: <BarChart2 className="w-4 h-4" />,
-        roles: ["OWNER", "HR", "MANAGER", "SUPERVISOR"],
+        roles: ["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"],
       },
     ],
   },
@@ -269,30 +276,31 @@ const navSections: NavSection[] = [
         label: "Payroll Dashboard",
         path: "/payroll/dashboard",
         icon: <DollarSign className="w-4 h-4" />,
-        roles: ["OWNER", "HR", "MANAGER", "SUPERVISOR"],
+        roles: ["OWNER", "HR_ADMIN"],
       },
       {
         label: "Salary Structures",
         path: "/payroll/salary-structures",
         icon: <FileSpreadsheet className="w-4 h-4" />,
-        roles: ["OWNER", "HR"],
+        roles: ["OWNER", "HR_ADMIN"],
       },
       {
         label: "Process Payroll",
         path: "/payroll/process",
         icon: <Receipt className="w-4 h-4" />,
-        roles: ["OWNER", "HR"],
+        roles: ["HR_ADMIN"],
       },
       {
         label: "Payroll History",
         path: "/payroll/history",
         icon: <FileText className="w-4 h-4" />,
-        roles: ["OWNER", "HR", "MANAGER"],
+        roles: ["OWNER", "HR_ADMIN"],
       },
       {
         label: "My Payslips",
         path: "/payroll/my-payslips",
         icon: <CreditCard className="w-4 h-4" />,
+        roles: ["OWNER", "HR_ADMIN", "EMPLOYEE"],
       },
     ],
   },
@@ -303,43 +311,43 @@ const navSections: NavSection[] = [
         label: "Reports Hub",
         path: "/reports/dashboard",
         icon: <BarChart2 className="w-4 h-4" />,
-        roles: ["OWNER", "HR", "MANAGER", "SUPERVISOR"],
+        roles: ["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"],
       },
       {
         label: "Employee Reports",
         path: "/reports/employees",
         icon: <Users className="w-4 h-4" />,
-        roles: ["OWNER", "HR", "MANAGER"],
+        roles: ["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER"],
       },
       {
         label: "Attendance Reports",
         path: "/reports/attendance",
         icon: <CalendarCheck className="w-4 h-4" />,
-        roles: ["OWNER", "HR", "MANAGER", "SUPERVISOR"],
+        roles: ["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"],
       },
       {
         label: "Leave Reports",
         path: "/reports/leaves",
         icon: <Umbrella className="w-4 h-4" />,
-        roles: ["OWNER", "HR", "MANAGER", "SUPERVISOR"],
+        roles: ["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER"],
       },
       {
         label: "Asset Reports",
         path: "/reports/assets",
         icon: <Package className="w-4 h-4" />,
-        roles: ["OWNER", "HR", "MANAGER"],
+        roles: ["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"],
       },
       {
         label: "Payroll Reports",
         path: "/reports/payroll",
         icon: <DollarSign className="w-4 h-4" />,
-        roles: ["OWNER", "HR"],
+        roles: ["OWNER", "HR_ADMIN"],
       },
       {
         label: "Task Reports",
         path: "/reports/tasks",
         icon: <CheckSquare className="w-4 h-4" />,
-        roles: ["OWNER", "HR", "MANAGER", "SUPERVISOR"],
+        roles: ["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"],
       },
     ],
   },
@@ -347,28 +355,28 @@ const navSections: NavSection[] = [
     title: "Administration",
     items: [
       {
-        label: "Organization Settings",
+        label: "Company Settings",
         path: "/settings/organization",
         icon: <Building2 className="w-4 h-4" />,
-        roles: ["OWNER", "HR"],
+        roles: ["OWNER", "HR_ADMIN"],
       },
       {
         label: "User Management",
         path: "/settings/users",
         icon: <Users className="w-4 h-4" />,
-        roles: ["OWNER", "HR"],
+        roles: ["OWNER"],
       },
       {
         label: "Audit Logs",
         path: "/settings/audit-logs",
         icon: <FileText className="w-4 h-4" />,
-        roles: ["OWNER", "HR"],
+        roles: ["OWNER"],
       },
       {
         label: "System Health",
         path: "/settings/health",
         icon: <Activity className="w-4 h-4" />,
-        roles: ["OWNER", "HR"],
+        roles: ["OWNER"],
       },
       {
         label: "Notifications",
@@ -376,7 +384,7 @@ const navSections: NavSection[] = [
         icon: <Bell className="w-4 h-4" />,
       },
       {
-        label: "Account Settings",
+        label: "Account & Access",
         path: "/settings",
         icon: <Settings className="w-4 h-4" />,
       },
@@ -395,24 +403,26 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     navigate("/login");
   };
 
-  const filteredSections = navSections.map((section) => ({
-    ...section,
-    items: section.items.filter(
-      (item) => !item.roles || (user?.role && item.roles.includes(user.role))
-    ),
-  })).filter((s) => s.items.length > 0);
+  const filteredSections = navSections
+    .map((section) => ({
+      ...section,
+      items: section.items.filter(
+        (item) => !item.roles || (user?.role && item.roles.includes(user.role))
+      ),
+    }))
+    .filter((s) => s.items.length > 0);
 
   const sidebarContent = (
     <div className="flex flex-col h-full">
       {/* Logo / Brand */}
       <div className={`flex items-center gap-3 px-4 py-5 border-b border-[#eadbd2] ${collapsed ? "justify-center px-2" : ""}`}>
         <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-[#f47b5b] to-[#f9a489] flex items-center justify-center text-white font-extrabold text-base shadow-sm flex-shrink-0">
-          O
+          {user?.companyName?.charAt(0).toUpperCase() || "P"}
         </div>
         {!collapsed && (
           <div className="overflow-hidden">
-            <div className="font-bold text-[#252525] text-sm leading-tight">Oppidan ERMS</div>
-            <div className="text-[11px] text-[#77716e]">{user?.companyName || "Company"}</div>
+            <div className="font-bold text-[#252525] text-sm leading-tight">ERMS Portal</div>
+            <div className="text-[11px] text-[#77716e] truncate">{user?.companyName || "Company"}</div>
           </div>
         )}
       </div>
@@ -477,7 +487,6 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex h-screen bg-[#fff7f2] overflow-hidden">
-      {/* Desktop Sidebar */}
       <aside
         className={`hidden md:flex flex-col bg-white border-r border-[#eadbd2] transition-all duration-200 flex-shrink-0 ${
           collapsed ? "w-16" : "w-60"
@@ -486,7 +495,6 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
         {sidebarContent}
       </aside>
 
-      {/* Collapse toggle button (desktop) */}
       <button
         className="hidden md:flex absolute left-0 z-30 mt-[60px] ml-[-1px]"
         style={{ left: collapsed ? "52px" : "228px" }}
@@ -502,7 +510,6 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
         </div>
       </button>
 
-      {/* Mobile overlay */}
       {mobileOpen && (
         <div
           className="md:hidden fixed inset-0 bg-black/30 z-40"
@@ -510,7 +517,6 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
         />
       )}
 
-      {/* Mobile Sidebar */}
       <aside
         className={`md:hidden fixed left-0 top-0 h-full w-64 bg-white border-r border-[#eadbd2] z-50 transform transition-transform duration-200 ${
           mobileOpen ? "translate-x-0" : "-translate-x-full"
@@ -524,9 +530,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
         {sidebarContent}
       </aside>
 
-      {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        {/* Top Bar */}
         <header className="bg-white/80 backdrop-blur-md border-b border-[#eadbd2] sticky top-0 z-20 flex-shrink-0">
           <div className="h-14 px-4 flex items-center justify-between">
             <button
@@ -536,21 +540,25 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="hidden md:block" /> {/* spacer */}
+            <div className="hidden md:flex items-center gap-2 text-xs text-[#77716e]">
+              <span className="font-semibold text-[#252525]">{user?.companyName}</span>
+              {user?.departmentName && (
+                <>
+                  <span>•</span>
+                  <span>{user.departmentName} Dept</span>
+                </>
+              )}
+            </div>
 
             <div className="flex items-center gap-3">
-              {/* Notification Bell */}
               <NotificationBell />
-
-              {/* Role Badge */}
-              <span className="text-[10px] font-semibold uppercase tracking-wider bg-[#fff0e8] text-[#f47b5b] px-2 py-0.5 rounded-full border border-[#eadbd2]">
+              <span className="text-[10px] font-semibold uppercase tracking-wider bg-[#fff0e8] text-[#f47b5b] px-2.5 py-0.5 rounded-full border border-[#eadbd2]">
                 {user?.role || "EMPLOYEE"}
               </span>
             </div>
           </div>
         </header>
 
-        {/* Page Content */}
         <main className="flex-1 overflow-y-auto">
           {children}
         </main>

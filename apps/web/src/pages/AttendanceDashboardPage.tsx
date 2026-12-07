@@ -38,7 +38,7 @@ import type { Department } from "../types/employee";
 
 export function AttendanceDashboardPage() {
   const { user } = useAuth();
-  const isHrOrOwner = user?.role === "OWNER" || user?.role === "HR";
+  const isHrOrOwner = user?.role === "OWNER" || user?.role === "HR_ADMIN";
 
   // Filters State
   const [date, setDate] = useState(() => new Date().toISOString().split("T")[0]!);

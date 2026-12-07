@@ -4,11 +4,13 @@ import { Loader2 } from "lucide-react";
 import { AuthProvider } from "./context/AuthContext";
 import { LoginPage } from "./pages/LoginPage";
 import { RegisterPage } from "./pages/RegisterPage";
+import { ForgotPasswordPage } from "./pages/ForgotPasswordPage";
+import { ResetPasswordPage } from "./pages/ResetPasswordPage";
+import { AccessDeniedPage } from "./pages/AccessDeniedPage";
 import { ProtectedRoute } from "./components/auth/ProtectedRoute";
 import { AppLayout } from "./components/AppLayout";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
 
-// Dynamic import helper for named exports
 const lazyPage = <T extends Record<string, any>, K extends keyof T>(
   loader: () => Promise<T>,
   key: K
@@ -16,6 +18,7 @@ const lazyPage = <T extends Record<string, any>, K extends keyof T>(
 
 // Overview & Directory
 const DashboardPage = lazyPage(() => import("./pages/DashboardPage"), "DashboardPage");
+const MyProfilePage = lazyPage(() => import("./pages/MyProfilePage"), "MyProfilePage");
 const EmployeeListPage = lazyPage(() => import("./pages/EmployeeListPage"), "EmployeeListPage");
 const EmployeeDetailPage = lazyPage(() => import("./pages/EmployeeDetailPage"), "EmployeeDetailPage");
 const EmployeeFormPage = lazyPage(() => import("./pages/EmployeeFormPage"), "EmployeeFormPage");
@@ -78,7 +81,7 @@ const PayrollReportPage = lazyPage(() => import("./pages/PayrollReportPage"), "P
 const TaskReportPage = lazyPage(() => import("./pages/TaskReportPage"), "TaskReportPage");
 const ReportsPage = lazyPage(() => import("./pages/ReportsPage"), "ReportsPage");
 
-// Administration (Week 8 & 9)
+// Administration
 const OrganizationSettingsPage = lazyPage(() => import("./pages/OrganizationSettingsPage"), "OrganizationSettingsPage");
 const UserManagementPage = lazyPage(() => import("./pages/UserManagementPage"), "UserManagementPage");
 const AuditLogsPage = lazyPage(() => import("./pages/AuditLogsPage"), "AuditLogsPage");
@@ -105,8 +108,11 @@ function App() {
               {/* Public Auth Routes */}
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
+              <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+              <Route path="/reset-password" element={<ResetPasswordPage />} />
+              <Route path="/access-denied" element={<AccessDeniedPage />} />
 
-              {/* Overview */}
+              {/* Overview & Personal Profile */}
               <Route
                 path="/dashboard"
                 element={
@@ -117,12 +123,22 @@ function App() {
                   </ProtectedRoute>
                 }
               />
+              <Route
+                path="/profile"
+                element={
+                  <ProtectedRoute>
+                    <AppLayout>
+                      <MyProfilePage />
+                    </AppLayout>
+                  </ProtectedRoute>
+                }
+              />
 
               {/* Employee Directory */}
               <Route
                 path="/employees"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR", "MANAGER", "SUPERVISOR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"]}>
                     <AppLayout>
                       <EmployeeListPage />
                     </AppLayout>
@@ -132,7 +148,7 @@ function App() {
               <Route
                 path="/employees/new"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN"]}>
                     <AppLayout>
                       <EmployeeFormPage />
                     </AppLayout>
@@ -142,7 +158,7 @@ function App() {
               <Route
                 path="/employees/:id"
                 element={
-                  <ProtectedRoute>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"]}>
                     <AppLayout>
                       <EmployeeDetailPage />
                     </AppLayout>
@@ -152,18 +168,17 @@ function App() {
               <Route
                 path="/employees/:id/edit"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN"]}>
                     <AppLayout>
                       <EmployeeFormPage />
                     </AppLayout>
                   </ProtectedRoute>
                 }
               />
-
               <Route
                 path="/departments"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR", "MANAGER"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER"]}>
                     <AppLayout>
                       <DepartmentsPage />
                     </AppLayout>
@@ -173,7 +188,7 @@ function App() {
               <Route
                 path="/designations"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN"]}>
                     <AppLayout>
                       <DesignationsPage />
                     </AppLayout>
@@ -183,7 +198,7 @@ function App() {
               <Route
                 path="/employees/supervisors"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR", "MANAGER", "SUPERVISOR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"]}>
                     <AppLayout>
                       <SupervisorsPage />
                     </AppLayout>
@@ -195,7 +210,7 @@ function App() {
               <Route
                 path="/attendance"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR", "MANAGER", "SUPERVISOR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"]}>
                     <AppLayout>
                       <AttendanceDashboardPage />
                     </AppLayout>
@@ -215,7 +230,7 @@ function App() {
               <Route
                 path="/attendance/shifts"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR", "MANAGER"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER"]}>
                     <AppLayout>
                       <ShiftManagementPage />
                     </AppLayout>
@@ -225,7 +240,7 @@ function App() {
               <Route
                 path="/attendance/assignments"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR", "MANAGER", "SUPERVISOR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"]}>
                     <AppLayout>
                       <ShiftAssignmentsPage />
                     </AppLayout>
@@ -235,7 +250,7 @@ function App() {
               <Route
                 path="/attendance/corrections"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN"]}>
                     <AppLayout>
                       <AttendanceCorrectionsPage />
                     </AppLayout>
@@ -245,7 +260,7 @@ function App() {
               <Route
                 path="/attendance/reports"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR", "MANAGER", "SUPERVISOR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"]}>
                     <AppLayout>
                       <WeeklyReportPage />
                     </AppLayout>
@@ -297,7 +312,7 @@ function App() {
               <Route
                 path="/leave/approvals"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR", "MANAGER", "SUPERVISOR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"]}>
                     <AppLayout>
                       <LeaveApprovalsPage />
                     </AppLayout>
@@ -307,7 +322,7 @@ function App() {
               <Route
                 path="/leave/types"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN"]}>
                     <AppLayout>
                       <LeaveTypesPage />
                     </AppLayout>
@@ -317,7 +332,7 @@ function App() {
               <Route
                 path="/leave/balances"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN"]}>
                     <AppLayout>
                       <LeaveBalancesPage />
                     </AppLayout>
@@ -349,7 +364,7 @@ function App() {
               <Route
                 path="/assets/inventory"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR", "MANAGER", "SUPERVISOR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"]}>
                     <AppLayout>
                       <AssetListPage />
                     </AppLayout>
@@ -369,7 +384,7 @@ function App() {
               <Route
                 path="/assets/new"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER"]}>
                     <AppLayout>
                       <AssetFormPage />
                     </AppLayout>
@@ -389,7 +404,7 @@ function App() {
               <Route
                 path="/assets/:id/edit"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER"]}>
                     <AppLayout>
                       <AssetFormPage />
                     </AppLayout>
@@ -399,7 +414,7 @@ function App() {
               <Route
                 path="/assets/maintenance"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR", "MANAGER", "SUPERVISOR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"]}>
                     <AppLayout>
                       <AssetMaintenancePage />
                     </AppLayout>
@@ -431,7 +446,7 @@ function App() {
               <Route
                 path="/tasks/list"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR", "MANAGER", "SUPERVISOR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"]}>
                     <AppLayout>
                       <AllTasksPage />
                     </AppLayout>
@@ -441,7 +456,7 @@ function App() {
               <Route
                 path="/tasks/new"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR", "MANAGER", "SUPERVISOR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER"]}>
                     <AppLayout>
                       <CreateTaskPage />
                     </AppLayout>
@@ -451,7 +466,7 @@ function App() {
               <Route
                 path="/tasks/assignments"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR", "MANAGER", "SUPERVISOR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER"]}>
                     <AppLayout>
                       <TaskAssignmentsPage />
                     </AppLayout>
@@ -461,7 +476,7 @@ function App() {
               <Route
                 path="/tasks/reviews"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR", "MANAGER", "SUPERVISOR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"]}>
                     <AppLayout>
                       <TaskReviewsPage />
                     </AppLayout>
@@ -471,7 +486,7 @@ function App() {
               <Route
                 path="/tasks/analytics"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR", "MANAGER", "SUPERVISOR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"]}>
                     <AppLayout>
                       <TaskAnalyticsPage />
                     </AppLayout>
@@ -491,7 +506,7 @@ function App() {
               <Route
                 path="/tasks/:id/edit"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR", "MANAGER", "SUPERVISOR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"]}>
                     <AppLayout>
                       <EditTaskPage />
                     </AppLayout>
@@ -503,7 +518,7 @@ function App() {
               <Route
                 path="/payroll/dashboard"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR", "MANAGER", "SUPERVISOR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN"]}>
                     <AppLayout>
                       <PayrollDashboardPage />
                     </AppLayout>
@@ -513,7 +528,7 @@ function App() {
               <Route
                 path="/payroll/salary-structures"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN"]}>
                     <AppLayout>
                       <SalaryStructuresPage />
                     </AppLayout>
@@ -523,7 +538,7 @@ function App() {
               <Route
                 path="/payroll/salary-structures/create"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR"]}>
+                  <ProtectedRoute allowedRoles={["HR_ADMIN"]}>
                     <AppLayout>
                       <CreateSalaryStructurePage />
                     </AppLayout>
@@ -533,7 +548,7 @@ function App() {
               <Route
                 path="/payroll/process"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR"]}>
+                  <ProtectedRoute allowedRoles={["HR_ADMIN"]}>
                     <AppLayout>
                       <ProcessPayrollPage />
                     </AppLayout>
@@ -543,7 +558,7 @@ function App() {
               <Route
                 path="/payroll/history"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR", "MANAGER"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN"]}>
                     <AppLayout>
                       <PayrollHistoryPage />
                     </AppLayout>
@@ -553,7 +568,7 @@ function App() {
               <Route
                 path="/payroll/my-payslips"
                 element={
-                  <ProtectedRoute>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN", "EMPLOYEE"]}>
                     <AppLayout>
                       <PayslipPage />
                     </AppLayout>
@@ -565,7 +580,7 @@ function App() {
               <Route
                 path="/reports/dashboard"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR", "MANAGER", "SUPERVISOR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"]}>
                     <AppLayout>
                       <ReportsDashboardPage />
                     </AppLayout>
@@ -575,7 +590,7 @@ function App() {
               <Route
                 path="/reports/employees"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR", "MANAGER"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER"]}>
                     <AppLayout>
                       <EmployeeReportPage />
                     </AppLayout>
@@ -585,7 +600,7 @@ function App() {
               <Route
                 path="/reports/attendance"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR", "MANAGER", "SUPERVISOR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"]}>
                     <AppLayout>
                       <AttendanceReportPage />
                     </AppLayout>
@@ -595,7 +610,7 @@ function App() {
               <Route
                 path="/reports/leaves"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR", "MANAGER", "SUPERVISOR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER"]}>
                     <AppLayout>
                       <LeaveReportPage />
                     </AppLayout>
@@ -605,7 +620,7 @@ function App() {
               <Route
                 path="/reports/assets"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR", "MANAGER"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"]}>
                     <AppLayout>
                       <AssetReportPage />
                     </AppLayout>
@@ -615,7 +630,7 @@ function App() {
               <Route
                 path="/reports/payroll"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN"]}>
                     <AppLayout>
                       <PayrollReportPage />
                     </AppLayout>
@@ -625,19 +640,17 @@ function App() {
               <Route
                 path="/reports/tasks"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR", "MANAGER", "SUPERVISOR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"]}>
                     <AppLayout>
                       <TaskReportPage />
                     </AppLayout>
                   </ProtectedRoute>
                 }
               />
-
-              {/* Reports Hub */}
               <Route
                 path="/reports"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR", "MANAGER", "SUPERVISOR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"]}>
                     <AppLayout>
                       <ReportsPage />
                     </AppLayout>
@@ -645,11 +658,11 @@ function App() {
                 }
               />
 
-              {/* System Administration & Settings (Week 8 & 9) */}
+              {/* System Administration & Settings */}
               <Route
                 path="/settings/organization"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER", "HR_ADMIN"]}>
                     <AppLayout>
                       <OrganizationSettingsPage />
                     </AppLayout>
@@ -659,7 +672,7 @@ function App() {
               <Route
                 path="/settings/users"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER"]}>
                     <AppLayout>
                       <UserManagementPage />
                     </AppLayout>
@@ -669,7 +682,7 @@ function App() {
               <Route
                 path="/settings/audit-logs"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER"]}>
                     <AppLayout>
                       <AuditLogsPage />
                     </AppLayout>
@@ -679,7 +692,7 @@ function App() {
               <Route
                 path="/settings/health"
                 element={
-                  <ProtectedRoute allowedRoles={["OWNER", "HR"]}>
+                  <ProtectedRoute allowedRoles={["OWNER"]}>
                     <AppLayout>
                       <SystemHealthPage />
                     </AppLayout>
@@ -696,8 +709,6 @@ function App() {
                   </ProtectedRoute>
                 }
               />
-
-              {/* Account Settings & Permissions */}
               <Route
                 path="/settings"
                 element={

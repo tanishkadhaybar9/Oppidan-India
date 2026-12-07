@@ -1,14 +1,17 @@
-import { apiClient, setAccessToken } from "./api";
+import { apiClient, setAccessToken, setCsrfToken } from "./api";
 import type {
   RegisterPayload,
   LoginPayload,
+  ForgotPasswordPayload,
+  ResetPasswordPayload,
+  ChangePasswordPayload,
   AuthResponseData,
   SafeUser,
 } from "../types/auth";
 
 export const authService = {
   /**
-   * Register a new company and initial OWNER account.
+   * Public registration (disabled on server; returns 403).
    */
   async register(payload: RegisterPayload): Promise<AuthResponseData> {
     const response = await apiClient<AuthResponseData>("/api/auth/register", {
@@ -17,12 +20,8 @@ export const authService = {
       skipAuth: true,
     });
 
-    if (response.data?.accessToken) {
-      setAccessToken(response.data.accessToken);
-    }
-
     if (!response.data) {
-      throw new Error(response.message || "Failed to register");
+      throw new Error(response.message || "Public registration is disabled");
     }
 
     return response.data;
@@ -41,12 +40,50 @@ export const authService = {
     if (response.data?.accessToken) {
       setAccessToken(response.data.accessToken);
     }
+    if (response.data?.csrfToken) {
+      setCsrfToken(response.data.csrfToken);
+    }
 
     if (!response.data) {
       throw new Error(response.message || "Failed to log in");
     }
 
     return response.data;
+  },
+
+  /**
+   * Request password reset instructions.
+   */
+  async forgotPassword(payload: ForgotPasswordPayload): Promise<{ message: string }> {
+    const response = await apiClient("/api/auth/forgot-password", {
+      method: "POST",
+      body: JSON.stringify(payload),
+      skipAuth: true,
+    });
+    return { message: response.message };
+  },
+
+  /**
+   * Reset password using single-use token.
+   */
+  async resetPassword(payload: ResetPasswordPayload): Promise<{ message: string }> {
+    const response = await apiClient("/api/auth/reset-password", {
+      method: "POST",
+      body: JSON.stringify(payload),
+      skipAuth: true,
+    });
+    return { message: response.message };
+  },
+
+  /**
+   * Change password while authenticated.
+   */
+  async changePassword(payload: ChangePasswordPayload): Promise<{ message: string }> {
+    const response = await apiClient("/api/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    return { message: response.message };
   },
 
   /**
@@ -59,6 +96,7 @@ export const authService = {
       });
     } finally {
       setAccessToken(null);
+      setCsrfToken(null);
     }
   },
 
@@ -73,6 +111,9 @@ export const authService = {
 
     if (response.data?.accessToken) {
       setAccessToken(response.data.accessToken);
+    }
+    if (response.data?.csrfToken) {
+      setCsrfToken(response.data.csrfToken);
     }
 
     if (!response.data) {

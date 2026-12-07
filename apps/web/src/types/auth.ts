@@ -1,4 +1,9 @@
-export type UserRole = "OWNER" | "HR" | "MANAGER" | "SUPERVISOR" | "EMPLOYEE";
+export type UserRole =
+  | "OWNER"
+  | "HR_ADMIN"
+  | "DEPARTMENT_MANAGER"
+  | "SUPERVISOR"
+  | "EMPLOYEE";
 export type UserStatus = "ACTIVE" | "INACTIVE";
 
 export interface SafeUser {
@@ -9,6 +14,11 @@ export interface SafeUser {
   status: UserStatus;
   companyId: string;
   companyName?: string;
+  employeeId?: string | null;
+  departmentId?: string | null;
+  departmentName?: string | null;
+  scope?: "COMPANY" | "DEPARTMENT" | "SUPERVISED" | "OWN";
+  permissions?: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -26,9 +36,26 @@ export interface LoginPayload {
   password: string;
 }
 
+export interface ForgotPasswordPayload {
+  email: string;
+}
+
+export interface ResetPasswordPayload {
+  token: string;
+  password: string;
+  confirmPassword: string;
+}
+
+export interface ChangePasswordPayload {
+  currentPassword: string;
+  newPassword: string;
+  confirmPassword: string;
+}
+
 export interface AuthResponseData {
   user: SafeUser;
   accessToken: string;
+  csrfToken?: string;
 }
 
 export interface ApiResponse<T = unknown> {

@@ -38,7 +38,7 @@ export function HolidayCalendarPage() {
   const [description, setDescription] = useState<string>("");
   const [submitting, setSubmitting] = useState<boolean>(false);
 
-  const isHrOrOwner = user?.role === "HR" || user?.role === "OWNER";
+  const isHrOrOwner = user?.role === "HR_ADMIN" || user?.role === "OWNER";
 
   const loadHolidays = useCallback(async () => {
     setLoading(true);

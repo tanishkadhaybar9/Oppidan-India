@@ -83,7 +83,7 @@ function StatCard({
 export function AssetDashboardPage() {
   const { user } = useAuth();
   const role = user?.role ?? "EMPLOYEE";
-  const isManager = ["OWNER", "HR", "MANAGER", "SUPERVISOR"].includes(role);
+  const isManager = ["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"].includes(role);
 
   const [stats, setStats] = useState<AssetSummaryStats>({
     total: 0,
@@ -153,7 +153,7 @@ export function AssetDashboardPage() {
           { label: "Assets" },
         ]}
         actions={
-          ["OWNER", "HR"].includes(role) ? (
+          role === "OWNER" ? (
             <Link
               to="/assets/new"
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#f47b5b] to-[#f9a489] text-white text-xs sm:text-sm font-semibold shadow-xs hover:shadow-md hover:-translate-y-0.5 transition-all"
@@ -308,7 +308,7 @@ export function AssetDashboardPage() {
       )}
 
       {/* Quick Actions */}
-      {["OWNER", "HR"].includes(role) && (
+      {role === "OWNER" && (
         <div className="bg-white rounded-2xl border border-[#eadbd2] p-5">
           <h2 className="font-semibold text-[#252525] text-sm mb-4">Quick Actions</h2>
           <div className="flex flex-wrap gap-3">

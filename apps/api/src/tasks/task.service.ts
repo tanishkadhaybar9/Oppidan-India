@@ -11,6 +11,11 @@ import type {
   ListTasksQuery,
 } from "./task.validation.js";
 import type { TaskSummaryStats, TaskAnalytics } from "./task.types.js";
+import {
+  type ScopeContext,
+  getScopedEmployeeIdFilter,
+  canAccessEmployeeRecord,
+} from "../permissions/scope.js";
 
 interface CustomError extends Error {
   statusCode?: number;
@@ -90,14 +95,94 @@ export class TaskService {
   }
 
   /**
+   * Enforce whether a user's ScopeContext permits access to a given task.
+   */
+  private static async assertTaskScope(
+    scopeCtx: ScopeContext,
+    task: {
+      departmentId: string | null;
+      assignedEmployeeId: string | null;
+      createdById: string | null;
+    }
+  ): Promise<void> {
+    if (scopeCtx.scope === "COMPANY") return;
+
+    if (scopeCtx.scope === "OWN") {
+      if (!scopeCtx.employeeId || task.assignedEmployeeId !== scopeCtx.employeeId) {
+        throw createError(
+          "Forbidden: You are only authorized to access your own assigned tasks",
+          403,
+          "FORBIDDEN"
+        );
+      }
+      return;
+    }
+
+    if (scopeCtx.scope === "SUPERVISED") {
+      if (task.assignedEmployeeId) {
+        const allowed = await canAccessEmployeeRecord(scopeCtx, task.assignedEmployeeId);
+        if (allowed) return;
+      }
+      if (task.createdById === scopeCtx.userId) return;
+      throw createError(
+        "Forbidden: Task is outside your assigned supervision team",
+        403,
+        "FORBIDDEN"
+      );
+    }
+
+    if (scopeCtx.scope === "DEPARTMENT") {
+      if (task.departmentId && scopeCtx.managedDepartmentIds.includes(task.departmentId)) {
+        return;
+      }
+      if (task.assignedEmployeeId) {
+        const allowed = await canAccessEmployeeRecord(scopeCtx, task.assignedEmployeeId);
+        if (allowed) return;
+      }
+      throw createError(
+        "Forbidden: Task is outside your assigned department",
+        403,
+        "FORBIDDEN"
+      );
+    }
+  }
+
+  /**
    * Create a new task
    */
   static async createTask(
     companyId: string,
     userId: string,
     userName: string,
-    input: CreateTaskInput
+    input: CreateTaskInput,
+    scopeCtx?: ScopeContext
   ) {
+    if (scopeCtx && scopeCtx.scope === "DEPARTMENT") {
+      if (input.departmentId && !scopeCtx.managedDepartmentIds.includes(input.departmentId)) {
+        throw createError(
+          "Forbidden: Department Managers can only create tasks for their own department",
+          403,
+          "FORBIDDEN"
+        );
+      }
+      if (!input.departmentId) {
+        if (scopeCtx.managedDepartmentIds.length === 0) {
+          throw createError("Forbidden: No managed department assigned", 403, "FORBIDDEN");
+        }
+        input.departmentId = scopeCtx.managedDepartmentIds[0];
+      }
+      if (input.assignedEmployeeId) {
+        const allowedEmp = await canAccessEmployeeRecord(scopeCtx, input.assignedEmployeeId);
+        if (!allowedEmp) {
+          throw createError(
+            "Forbidden: You can only assign tasks to employees within your department",
+            403,
+            "FORBIDDEN"
+          );
+        }
+      }
+    }
+
     const taskCode = await this.generateTaskCode(companyId);
 
     // Validate department if supplied
@@ -197,39 +282,44 @@ export class TaskService {
   static async listTasks(
     companyId: string,
     query: ListTasksQuery,
-    user: { id: string; role: UserRole }
+    user: { id: string; role: UserRole },
+    scopeCtx?: ScopeContext
   ) {
     const where: any = { companyId };
 
-    // Scope restrictions based on role
-    if (user.role === UserRole.EMPLOYEE) {
+    if (scopeCtx) {
+      if (scopeCtx.scope === "OWN") {
+        if (!scopeCtx.employeeId) {
+          return { tasks: [], total: 0, page: query.page, limit: query.limit, totalPages: 0 };
+        }
+        where.assignedEmployeeId = scopeCtx.employeeId;
+      } else if (scopeCtx.scope === "SUPERVISED") {
+        const allowedIds = (await getScopedEmployeeIdFilter(scopeCtx, { includeSelf: true })) || [];
+        if (query.assignedEmployeeId && !allowedIds.includes(query.assignedEmployeeId)) {
+          throw createError("Forbidden: Employee is outside your supervision team", 403, "FORBIDDEN");
+        }
+        where.assignedEmployeeId = { in: allowedIds };
+      } else if (scopeCtx.scope === "DEPARTMENT") {
+        if (query.departmentId && !scopeCtx.managedDepartmentIds.includes(query.departmentId)) {
+          throw createError("Forbidden: Cannot view tasks for other departments", 403, "FORBIDDEN");
+        }
+        const allowedIds = (await getScopedEmployeeIdFilter(scopeCtx, { includeSelf: true })) || [];
+        where.AND = [
+          ...(where.AND || []),
+          {
+            OR: [
+              { departmentId: { in: scopeCtx.managedDepartmentIds } },
+              { assignedEmployeeId: { in: allowedIds } },
+            ],
+          },
+        ];
+      }
+    } else if (user.role === UserRole.EMPLOYEE) {
       const myEmp = await this.getEmployeeForUser(companyId, user.id);
       if (!myEmp) {
         return { tasks: [], total: 0, page: query.page, limit: query.limit, totalPages: 0 };
       }
       where.assignedEmployeeId = myEmp.id;
-    } else if (user.role === UserRole.SUPERVISOR) {
-      const myEmp = await this.getEmployeeForUser(companyId, user.id);
-      if (myEmp) {
-        // Can see tasks assigned to self or supervised employees
-        const subordinates = await prisma.employee.findMany({
-          where: { companyId, supervisorId: myEmp.id },
-          select: { id: true },
-        });
-        const allowedEmpIds = [myEmp.id, ...subordinates.map((s) => s.id)];
-        where.OR = [
-          { assignedEmployeeId: { in: allowedEmpIds } },
-          { createdById: user.id },
-        ];
-      }
-    } else if (user.role === UserRole.MANAGER) {
-      const myEmp = await this.getEmployeeForUser(companyId, user.id);
-      if (myEmp && myEmp.departmentId) {
-        where.OR = [
-          { departmentId: myEmp.departmentId },
-          { createdById: user.id },
-        ];
-      }
     }
 
     // Apply Filters
@@ -330,7 +420,8 @@ export class TaskService {
   static async getTaskById(
     companyId: string,
     taskIdOrCode: string,
-    user: { id: string; role: UserRole }
+    user: { id: string; role: UserRole },
+    scopeCtx?: ScopeContext
   ) {
     const task = await prisma.task.findFirst({
       where: {
@@ -363,8 +454,9 @@ export class TaskService {
       throw createError("Task not found", 404, "NOT_FOUND");
     }
 
-    // Role-based authorization check
-    if (user.role === UserRole.EMPLOYEE) {
+    if (scopeCtx) {
+      await this.assertTaskScope(scopeCtx, task);
+    } else if (user.role === UserRole.EMPLOYEE) {
       const myEmp = await this.getEmployeeForUser(companyId, user.id);
       if (!myEmp || task.assignedEmployeeId !== myEmp.id) {
         throw createError("Forbidden: You are only authorized to view your own assigned tasks", 403, "FORBIDDEN");
@@ -382,7 +474,8 @@ export class TaskService {
     taskId: string,
     userId: string,
     userName: string,
-    input: UpdateTaskInput
+    input: UpdateTaskInput,
+    scopeCtx?: ScopeContext
   ) {
     const existing = await prisma.task.findFirst({
       where: {
@@ -394,6 +487,19 @@ export class TaskService {
 
     if (!existing) {
       throw createError("Task not found", 404, "NOT_FOUND");
+    }
+
+    if (scopeCtx) {
+      await this.assertTaskScope(scopeCtx, existing);
+      if (scopeCtx.scope === "DEPARTMENT" && input.departmentId && !scopeCtx.managedDepartmentIds.includes(input.departmentId)) {
+        throw createError("Forbidden: Cannot move task to another department", 403, "FORBIDDEN");
+      }
+      if (scopeCtx.scope !== "COMPANY" && input.assignedEmployeeId) {
+        const allowedEmp = await canAccessEmployeeRecord(scopeCtx, input.assignedEmployeeId);
+        if (!allowedEmp) {
+          throw createError("Forbidden: Cannot assign task outside your authorized scope", 403, "FORBIDDEN");
+        }
+      }
     }
 
     const activityLogs: string[] = [];
@@ -504,7 +610,8 @@ export class TaskService {
     taskId: string,
     userId: string,
     userName: string,
-    input: AssignTaskInput
+    input: AssignTaskInput,
+    scopeCtx?: ScopeContext
   ) {
     const task = await prisma.task.findFirst({
       where: { companyId, OR: [{ id: taskId }, { taskCode: taskId }] },
@@ -512,6 +619,16 @@ export class TaskService {
     });
     if (!task) {
       throw createError("Task not found", 404, "NOT_FOUND");
+    }
+
+    if (scopeCtx) {
+      await this.assertTaskScope(scopeCtx, task);
+      if (scopeCtx.scope !== "COMPANY") {
+        const allowedEmp = await canAccessEmployeeRecord(scopeCtx, input.assignedEmployeeId);
+        if (!allowedEmp) {
+          throw createError("Forbidden: Cannot assign task outside your authorized scope", 403, "FORBIDDEN");
+        }
+      }
     }
 
     const employee = await prisma.employee.findFirst({
@@ -576,12 +693,16 @@ export class TaskService {
   /**
    * Delete a task
    */
-  static async deleteTask(companyId: string, taskId: string) {
+  static async deleteTask(companyId: string, taskId: string, scopeCtx?: ScopeContext) {
     const task = await prisma.task.findFirst({
       where: { companyId, OR: [{ id: taskId }, { taskCode: taskId }] },
     });
     if (!task) {
       throw createError("Task not found", 404, "NOT_FOUND");
+    }
+
+    if (scopeCtx) {
+      await this.assertTaskScope(scopeCtx, task);
     }
 
     await prisma.task.delete({
@@ -599,7 +720,8 @@ export class TaskService {
     taskId: string,
     userId: string,
     userName: string,
-    input: UpdateTaskProgressInput
+    input: UpdateTaskProgressInput,
+    scopeCtx?: ScopeContext
   ) {
     const task = await prisma.task.findFirst({
       where: { companyId, OR: [{ id: taskId }, { taskCode: taskId }] },
@@ -607,6 +729,10 @@ export class TaskService {
     });
     if (!task) {
       throw createError("Task not found", 404, "NOT_FOUND");
+    }
+
+    if (scopeCtx) {
+      await this.assertTaskScope(scopeCtx, task);
     }
 
     // Determine automatic status progression
@@ -666,7 +792,8 @@ export class TaskService {
     taskId: string,
     userId: string,
     userName: string,
-    input: SubmitReviewInput
+    input: SubmitReviewInput,
+    scopeCtx?: ScopeContext
   ) {
     const task = await prisma.task.findFirst({
       where: { companyId, OR: [{ id: taskId }, { taskCode: taskId }] },
@@ -677,6 +804,10 @@ export class TaskService {
     });
     if (!task) {
       throw createError("Task not found", 404, "NOT_FOUND");
+    }
+
+    if (scopeCtx) {
+      await this.assertTaskScope(scopeCtx, task);
     }
 
     if (task.status === TaskStatus.COMPLETED) {
@@ -747,7 +878,8 @@ export class TaskService {
     taskId: string,
     userId: string,
     userName: string,
-    input: ReviewTaskInput
+    input: ReviewTaskInput,
+    scopeCtx?: ScopeContext
   ) {
     const task = await prisma.task.findFirst({
       where: { companyId, OR: [{ id: taskId }, { taskCode: taskId }] },
@@ -757,6 +889,10 @@ export class TaskService {
     });
     if (!task) {
       throw createError("Task not found", 404, "NOT_FOUND");
+    }
+
+    if (scopeCtx) {
+      await this.assertTaskScope(scopeCtx, task);
     }
 
     const reviewerEmp = await this.getEmployeeForUser(companyId, userId);
@@ -830,13 +966,18 @@ export class TaskService {
     taskId: string,
     userId: string,
     userName: string,
-    input: AddTaskCommentInput
+    input: AddTaskCommentInput,
+    scopeCtx?: ScopeContext
   ) {
     const task = await prisma.task.findFirst({
       where: { companyId, OR: [{ id: taskId }, { taskCode: taskId }] },
     });
     if (!task) {
       throw createError("Task not found", 404, "NOT_FOUND");
+    }
+
+    if (scopeCtx) {
+      await this.assertTaskScope(scopeCtx, task);
     }
 
     const comment = await prisma.$transaction(async (tx) => {
@@ -875,37 +1016,32 @@ export class TaskService {
   static async getSummaryStats(
     companyId: string,
     user: { id: string; role: UserRole },
-    filterScope?: { departmentId?: string; employeeId?: string }
+    filterScope?: { departmentId?: string; employeeId?: string },
+    scopeCtx?: ScopeContext
   ): Promise<TaskSummaryStats> {
     const baseWhere: any = { companyId };
 
-    if (user.role === UserRole.EMPLOYEE) {
+    if (scopeCtx) {
+      if (scopeCtx.scope === "OWN") {
+        baseWhere.assignedEmployeeId = scopeCtx.employeeId || "";
+      } else if (scopeCtx.scope === "SUPERVISED") {
+        const allowedIds = (await getScopedEmployeeIdFilter(scopeCtx, { includeSelf: true })) || [];
+        baseWhere.assignedEmployeeId = { in: allowedIds };
+      } else if (scopeCtx.scope === "DEPARTMENT") {
+        if (filterScope?.departmentId && !scopeCtx.managedDepartmentIds.includes(filterScope.departmentId)) {
+          throw createError("Forbidden: Cannot view task stats for other departments", 403, "FORBIDDEN");
+        }
+        baseWhere.departmentId = { in: scopeCtx.managedDepartmentIds };
+      }
+    } else if (user.role === UserRole.EMPLOYEE) {
       const myEmp = await this.getEmployeeForUser(companyId, user.id);
       baseWhere.assignedEmployeeId = myEmp?.id || "";
-    } else if (user.role === UserRole.SUPERVISOR) {
-      const myEmp = await this.getEmployeeForUser(companyId, user.id);
-      if (myEmp) {
-        const subordinates = await prisma.employee.findMany({
-          where: { companyId, supervisorId: myEmp.id },
-          select: { id: true },
-        });
-        const allowedEmpIds = [myEmp.id, ...subordinates.map((s) => s.id)];
-        baseWhere.OR = [
-          { assignedEmployeeId: { in: allowedEmpIds } },
-          { createdById: user.id },
-        ];
-      }
-    } else if (user.role === UserRole.MANAGER) {
-      const myEmp = await this.getEmployeeForUser(companyId, user.id);
-      if (myEmp && myEmp.departmentId) {
-        baseWhere.departmentId = myEmp.departmentId;
-      }
     }
 
-    if (filterScope?.departmentId) {
+    if (filterScope?.departmentId && (!scopeCtx || scopeCtx.scope === "COMPANY")) {
       baseWhere.departmentId = filterScope.departmentId;
     }
-    if (filterScope?.employeeId) {
+    if (filterScope?.employeeId && (!scopeCtx || scopeCtx.scope === "COMPANY")) {
       baseWhere.assignedEmployeeId = filterScope.employeeId;
     }
 
@@ -955,39 +1091,31 @@ export class TaskService {
   static async getAnalytics(
     companyId: string,
     user: { id: string; role: UserRole },
-    filterScope?: { departmentId?: string; employeeId?: string }
+    filterScope?: { departmentId?: string; employeeId?: string },
+    scopeCtx?: ScopeContext
   ): Promise<TaskAnalytics> {
-    const stats = await this.getSummaryStats(companyId, user, filterScope);
+    const stats = await this.getSummaryStats(companyId, user, filterScope, scopeCtx);
     const total = stats.total || 1;
 
     const baseWhere: any = { companyId };
-    if (user.role === UserRole.EMPLOYEE) {
+    if (scopeCtx) {
+      if (scopeCtx.scope === "OWN") {
+        baseWhere.assignedEmployeeId = scopeCtx.employeeId || "";
+      } else if (scopeCtx.scope === "SUPERVISED") {
+        const allowedIds = (await getScopedEmployeeIdFilter(scopeCtx, { includeSelf: true })) || [];
+        baseWhere.assignedEmployeeId = { in: allowedIds };
+      } else if (scopeCtx.scope === "DEPARTMENT") {
+        baseWhere.departmentId = { in: scopeCtx.managedDepartmentIds };
+      }
+    } else if (user.role === UserRole.EMPLOYEE) {
       const myEmp = await this.getEmployeeForUser(companyId, user.id);
       baseWhere.assignedEmployeeId = myEmp?.id || "";
-    } else if (user.role === UserRole.SUPERVISOR) {
-      const myEmp = await this.getEmployeeForUser(companyId, user.id);
-      if (myEmp) {
-        const subordinates = await prisma.employee.findMany({
-          where: { companyId, supervisorId: myEmp.id },
-          select: { id: true },
-        });
-        const allowedEmpIds = [myEmp.id, ...subordinates.map((s) => s.id)];
-        baseWhere.OR = [
-          { assignedEmployeeId: { in: allowedEmpIds } },
-          { createdById: user.id },
-        ];
-      }
-    } else if (user.role === UserRole.MANAGER) {
-      const myEmp = await this.getEmployeeForUser(companyId, user.id);
-      if (myEmp && myEmp.departmentId) {
-        baseWhere.departmentId = myEmp.departmentId;
-      }
     }
 
-    if (filterScope?.departmentId) {
+    if (filterScope?.departmentId && (!scopeCtx || scopeCtx.scope === "COMPANY")) {
       baseWhere.departmentId = filterScope.departmentId;
     }
-    if (filterScope?.employeeId) {
+    if (filterScope?.employeeId && (!scopeCtx || scopeCtx.scope === "COMPANY")) {
       baseWhere.assignedEmployeeId = filterScope.employeeId;
     }
 

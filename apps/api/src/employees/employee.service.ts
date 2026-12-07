@@ -1,16 +1,57 @@
 import prisma from "../lib/prisma.js";
-import type { CreateEmployeeInput, UpdateEmployeeInput, ListEmployeesQuery } from "./employee.validation.js";
+import type {
+  CreateEmployeeInput,
+  UpdateEmployeeInput,
+  UpdateOwnProfileInput,
+  ListEmployeesQuery,
+} from "./employee.validation.js";
 import { EmploymentStatus } from "../generated/prisma/client.js";
+import {
+  type ScopeContext,
+  getScopedEmployeeIdFilter,
+  canAccessEmployeeRecord,
+} from "../permissions/scope.js";
+import { logAudit } from "../audit/audit.service.js";
+import { resolveEmployeeForUser } from "../utils/resolveEmployee.js";
+
+function httpError(message: string, statusCode: number, code?: string) {
+  const err = new Error(message) as Error & { statusCode: number; code?: string };
+  err.statusCode = statusCode;
+  if (code) err.code = code;
+  return err;
+}
 
 export class EmployeeService {
   /**
-   * List employees for a company with optional filters and pagination.
+   * List employees for a company with role/department/supervision scoping.
    */
-  static async listEmployees(companyId: string, query: ListEmployeesQuery) {
+  static async listEmployees(
+    companyId: string,
+    query: ListEmployeesQuery,
+    scopeCtx: ScopeContext
+  ) {
     const { status, departmentId, designationId, search, page, limit } = query;
     const skip = (page - 1) * limit;
 
+    // Enforce department boundary if manager explicitly requests another department
+    if (
+      scopeCtx.scope === "DEPARTMENT" &&
+      departmentId &&
+      !scopeCtx.managedDepartmentIds.includes(departmentId)
+    ) {
+      throw httpError(
+        "Forbidden: You cannot access employees outside your assigned department.",
+        403,
+        "FORBIDDEN"
+      );
+    }
+
+    const allowedEmployeeIds = await getScopedEmployeeIdFilter(scopeCtx, { includeSelf: true });
+
     const where: Record<string, unknown> = { companyId };
+    if (allowedEmployeeIds !== null) {
+      where.id = { in: allowedEmployeeIds };
+    }
     if (status) where.status = status;
     if (departmentId) where.departmentId = departmentId;
     if (designationId) where.designationId = designationId;
@@ -33,6 +74,7 @@ export class EmployeeService {
           employeeCode: true,
           name: true,
           email: true,
+          phone: true,
           status: true,
           joiningDate: true,
           deactivatedAt: true,
@@ -57,9 +99,85 @@ export class EmployeeService {
   }
 
   /**
-   * Get a single employee by ID, scoped to the company.
+   * Get own employee profile for self-service.
    */
-  static async getEmployeeById(companyId: string, employeeId: string) {
+  static async getMyProfile(companyId: string, userId: string) {
+    const emp = await resolveEmployeeForUser(companyId, userId);
+    return prisma.employee.findFirst({
+      where: { id: emp.id, companyId },
+      include: {
+        department: { select: { id: true, name: true } },
+        designation: { select: { id: true, name: true } },
+        supervisor: { select: { id: true, name: true, employeeCode: true } },
+      },
+    });
+  }
+
+  /**
+   * Update only permitted personal contact fields for the authenticated employee.
+   */
+  static async updateMyProfile(
+    companyId: string,
+    userId: string,
+    input: UpdateOwnProfileInput
+  ) {
+    const emp = await resolveEmployeeForUser(companyId, userId);
+
+    const updated = await prisma.employee.update({
+      where: { id: emp.id },
+      data: {
+        ...(input.phone !== undefined && { phone: input.phone }),
+        ...(input.address !== undefined && { address: input.address }),
+        ...(input.emergencyContact !== undefined && {
+          emergencyContact: input.emergencyContact,
+        }),
+      },
+      include: {
+        department: { select: { id: true, name: true } },
+        designation: { select: { id: true, name: true } },
+        supervisor: { select: { id: true, name: true, employeeCode: true } },
+      },
+    });
+
+    await logAudit({
+      companyId,
+      userId,
+      action: "UPDATE",
+      module: "EMPLOYEE",
+      recordId: updated.id,
+      description: `Employee "${updated.name}" updated personal contact details`,
+      details: { changedFields: Object.keys(input) },
+    });
+
+    return updated;
+  }
+
+  /**
+   * Get a single employee by ID, strictly scoped to company and role scope.
+   */
+  static async getEmployeeById(
+    companyId: string,
+    employeeId: string,
+    scopeCtx: ScopeContext
+  ) {
+    const existsInCompany = await prisma.employee.findFirst({
+      where: { id: employeeId, companyId },
+      select: { id: true },
+    });
+
+    if (!existsInCompany) {
+      throw httpError("Employee not found.", 404, "NOT_FOUND");
+    }
+
+    const allowed = await canAccessEmployeeRecord(scopeCtx, employeeId);
+    if (!allowed) {
+      throw httpError(
+        "Forbidden: You do not have permission to view this employee profile.",
+        403,
+        "FORBIDDEN"
+      );
+    }
+
     const employee = await prisma.employee.findFirst({
       where: { id: employeeId, companyId },
       include: {
@@ -67,41 +185,36 @@ export class EmployeeService {
         designation: { select: { id: true, name: true } },
         supervisor: { select: { id: true, name: true, employeeCode: true } },
         subordinates: { select: { id: true, name: true, employeeCode: true } },
-        history: {
-          orderBy: { effectiveDate: "desc" },
-          take: 20,
-          select: {
-            id: true,
-            eventType: true,
-            previousValue: true,
-            newValue: true,
-            effectiveDate: true,
-            reason: true,
-            changedBy: { select: { id: true, name: true } },
-          },
-        },
+        history:
+          scopeCtx.scope === "COMPANY"
+            ? {
+                orderBy: { effectiveDate: "desc" },
+                take: 20,
+                select: {
+                  id: true,
+                  eventType: true,
+                  previousValue: true,
+                  newValue: true,
+                  effectiveDate: true,
+                  reason: true,
+                  changedBy: { select: { id: true, name: true } },
+                },
+              }
+            : false,
       },
     });
 
-    if (!employee) {
-      const err = new Error("Employee not found.");
-      (err as unknown as { statusCode: number; code: string }).statusCode = 404;
-      (err as NodeJS.ErrnoException).code = "NOT_FOUND";
-      throw err;
-    }
-
-    return employee;
+    return employee!;
   }
 
   /**
-   * Create a new employee under a company.
+   * Create a new employee under a company, validating all foreign keys belong to same company.
    */
   static async createEmployee(
     companyId: string,
     input: CreateEmployeeInput,
-    createdByUserId: string
+    actor: { id: string; name: string; email: string; role: string }
   ) {
-    // Check duplicate employeeCode or email within the company
     const existing = await prisma.employee.findFirst({
       where: {
         companyId,
@@ -111,44 +224,106 @@ export class EmployeeService {
 
     if (existing) {
       const field = existing.employeeCode === input.employeeCode ? "Employee code" : "Email";
-      const err = new Error(`${field} already exists in this company.`);
-      (err as unknown as { statusCode: number; code: string }).statusCode = 409;
-      (err as NodeJS.ErrnoException).code = "CONFLICT";
-      throw err;
+      throw httpError(`${field} already exists in this company.`, 409, "CONFLICT");
     }
 
-    // Check if an active user exists with this email to link them
+    if (input.departmentId) {
+      const dept = await prisma.department.findFirst({
+        where: { id: input.departmentId, companyId },
+      });
+      if (!dept) throw httpError("Department not found in this company.", 404, "NOT_FOUND");
+    }
+
+    if (input.designationId) {
+      const desig = await prisma.designation.findFirst({
+        where: { id: input.designationId, companyId },
+      });
+      if (!desig) throw httpError("Designation not found in this company.", 404, "NOT_FOUND");
+    }
+
+    if (input.supervisorId) {
+      const sup = await prisma.employee.findFirst({
+        where: { id: input.supervisorId, companyId, status: EmploymentStatus.ACTIVE },
+      });
+      if (!sup) {
+        throw httpError("Selected supervisor was not found or is inactive.", 400);
+      }
+    }
+
     const linkedUser = await prisma.user.findFirst({
-      where: { email: input.email.trim().toLowerCase(), companyId },
+      where: { email: input.email, companyId },
       select: { id: true, role: true },
     });
 
-    const employee = await prisma.employee.create({
-      data: {
-        companyId,
-        userId: linkedUser?.id ?? null,
-        role: linkedUser?.role ? String(linkedUser.role) : "EMPLOYEE",
-        name: input.name,
-        email: input.email,
-        employeeCode: input.employeeCode,
-        departmentId: input.departmentId ?? null,
-        designationId: input.designationId ?? null,
-        supervisorId: input.supervisorId ?? null,
-        joiningDate: input.joiningDate ? new Date(input.joiningDate) : new Date(),
-        status: EmploymentStatus.ACTIVE,
-        history: {
-          create: {
-            companyId,
-            eventType: "CREATED",
-            newValue: input.name,
-            changedById: createdByUserId,
+    const employee = await prisma.$transaction(async (tx) => {
+      const created = await tx.employee.create({
+        data: {
+          companyId,
+          userId: linkedUser?.id ?? null,
+          role: linkedUser?.role ? String(linkedUser.role) : "EMPLOYEE",
+          name: input.name,
+          email: input.email,
+          employeeCode: input.employeeCode,
+          phone: input.phone ?? null,
+          address: input.address ?? null,
+          emergencyContact: input.emergencyContact ?? null,
+          departmentId: input.departmentId ?? null,
+          designationId: input.designationId ?? null,
+          supervisorId: input.supervisorId ?? null,
+          joiningDate: input.joiningDate ? new Date(input.joiningDate) : new Date(),
+          status: EmploymentStatus.ACTIVE,
+          history: {
+            create: {
+              companyId,
+              eventType: "CREATED",
+              newValue: input.name,
+              changedById: actor.id,
+            },
           },
         },
-      },
-      include: {
-        department: { select: { id: true, name: true } },
-        designation: { select: { id: true, name: true } },
-        supervisor: { select: { id: true, name: true, employeeCode: true } },
+        include: {
+          department: { select: { id: true, name: true } },
+          designation: { select: { id: true, name: true } },
+          supervisor: { select: { id: true, name: true, employeeCode: true } },
+        },
+      });
+
+      if (input.departmentId) {
+        await tx.departmentMembership.upsert({
+          where: {
+            departmentId_employeeId: {
+              departmentId: input.departmentId,
+              employeeId: created.id,
+            },
+          },
+          update: { isPrimary: true },
+          create: {
+            companyId,
+            departmentId: input.departmentId,
+            employeeId: created.id,
+            role: "MEMBER",
+            isPrimary: true,
+          },
+        });
+      }
+
+      return created;
+    });
+
+    await logAudit({
+      companyId,
+      userId: actor.id,
+      userName: actor.name,
+      userEmail: actor.email,
+      userRole: actor.role,
+      action: "CREATE",
+      module: "EMPLOYEE",
+      recordId: employee.id,
+      description: `Created employee "${employee.name}" (${employee.employeeCode})`,
+      details: {
+        employeeCode: employee.employeeCode,
+        departmentId: employee.departmentId,
+        designationId: employee.designationId,
       },
     });
 
@@ -156,60 +331,66 @@ export class EmployeeService {
   }
 
   /**
-   * Update an existing employee's details.
+   * Update an existing employee's details with cross-company & cycle validation.
    */
   static async updateEmployee(
     companyId: string,
     employeeId: string,
     input: UpdateEmployeeInput,
-    changedByUserId: string
+    actor: { id: string; name: string; email: string; role: string }
   ) {
     const current = await prisma.employee.findFirst({
       where: { id: employeeId, companyId },
     });
 
     if (!current) {
-      const err = new Error("Employee not found.");
-      (err as unknown as { statusCode: number; code: string }).statusCode = 404;
-      (err as NodeJS.ErrnoException).code = "NOT_FOUND";
-      throw err;
+      throw httpError("Employee not found.", 404, "NOT_FOUND");
+    }
+
+    if (input.departmentId) {
+      const dept = await prisma.department.findFirst({
+        where: { id: input.departmentId, companyId },
+      });
+      if (!dept) throw httpError("Department not found in this company.", 404, "NOT_FOUND");
+    }
+
+    if (input.designationId) {
+      const desig = await prisma.designation.findFirst({
+        where: { id: input.designationId, companyId },
+      });
+      if (!desig) throw httpError("Designation not found in this company.", 404, "NOT_FOUND");
     }
 
     if (input.supervisorId) {
       if (input.supervisorId === employeeId) {
-        const err = new Error("An employee cannot be assigned as their own supervisor.");
-        (err as unknown as { statusCode: number; code: string }).statusCode = 400;
-        throw err;
+        throw httpError("An employee cannot be assigned as their own supervisor.", 400);
       }
 
       const sup = await prisma.employee.findFirst({
         where: { id: input.supervisorId, companyId, status: EmploymentStatus.ACTIVE },
       });
       if (!sup) {
-        const err = new Error("Selected supervisor was not found or is inactive.");
-        (err as unknown as { statusCode: number; code: string }).statusCode = 400;
-        throw err;
+        throw httpError("Selected supervisor was not found or is inactive.", 400);
       }
 
-      // Check for circular dependency: walk up the supervisor chain
       let currentCheckId: string | null = input.supervisorId;
       const visited = new Set<string>([employeeId]);
       while (currentCheckId) {
         if (visited.has(currentCheckId)) {
-          const err = new Error("Circular reporting hierarchy detected. An employee cannot report to their own direct or indirect subordinate.");
-          (err as unknown as { statusCode: number; code: string }).statusCode = 400;
-          throw err;
+          throw httpError(
+            "Circular reporting hierarchy detected. An employee cannot report to their own direct or indirect subordinate.",
+            400
+          );
         }
         visited.add(currentCheckId);
-        const nextSup: { supervisorId: string | null } | null = await prisma.employee.findUnique({
-          where: { id: currentCheckId },
+        const nextSup: { supervisorId: string | null } | null = await prisma.employee.findFirst({
+          where: { id: currentCheckId, companyId },
           select: { supervisorId: true },
         });
         currentCheckId = nextSup?.supervisorId ?? null;
       }
     }
 
-    // Build history events for each changed field
     const historyEvents: Array<{
       companyId: string;
       eventType: string;
@@ -224,7 +405,7 @@ export class EmployeeService {
         eventType: "DEPARTMENT_CHANGE",
         previousValue: current.departmentId ?? undefined,
         newValue: input.departmentId ?? undefined,
-        changedById: changedByUserId,
+        changedById: actor.id,
       });
     }
 
@@ -234,7 +415,7 @@ export class EmployeeService {
         eventType: "DESIGNATION_CHANGE",
         previousValue: current.designationId ?? undefined,
         newValue: input.designationId ?? undefined,
-        changedById: changedByUserId,
+        changedById: actor.id,
       });
     }
 
@@ -244,7 +425,7 @@ export class EmployeeService {
         eventType: "SUPERVISOR_CHANGE",
         previousValue: current.supervisorId ?? undefined,
         newValue: input.supervisorId ?? undefined,
-        changedById: changedByUserId,
+        changedById: actor.id,
       });
     }
 
@@ -253,6 +434,11 @@ export class EmployeeService {
       data: {
         ...(input.name && { name: input.name }),
         ...(input.email && { email: input.email }),
+        ...(input.phone !== undefined && { phone: input.phone }),
+        ...(input.address !== undefined && { address: input.address }),
+        ...(input.emergencyContact !== undefined && {
+          emergencyContact: input.emergencyContact,
+        }),
         ...(input.departmentId !== undefined && { departmentId: input.departmentId }),
         ...(input.designationId !== undefined && { designationId: input.designationId }),
         ...(input.supervisorId !== undefined && { supervisorId: input.supervisorId }),
@@ -267,34 +453,71 @@ export class EmployeeService {
       },
     });
 
+    if (input.departmentId && input.departmentId !== current.departmentId) {
+      await prisma.departmentMembership.upsert({
+        where: {
+          departmentId_employeeId: {
+            departmentId: input.departmentId,
+            employeeId,
+          },
+        },
+        update: { isPrimary: true },
+        create: {
+          companyId,
+          departmentId: input.departmentId,
+          employeeId,
+          role: "MEMBER",
+          isPrimary: true,
+        },
+      });
+    }
+
+    await logAudit({
+      companyId,
+      userId: actor.id,
+      userName: actor.name,
+      userEmail: actor.email,
+      userRole: actor.role,
+      action: "UPDATE",
+      module: "EMPLOYEE",
+      recordId: updated.id,
+      description: `Updated employee record "${updated.name}" (${updated.employeeCode})`,
+      details: {
+        before: {
+          departmentId: current.departmentId,
+          designationId: current.designationId,
+          supervisorId: current.supervisorId,
+        },
+        after: {
+          departmentId: updated.departmentId,
+          designationId: updated.designationId,
+          supervisorId: updated.supervisorId,
+        },
+      },
+    });
+
     return updated;
   }
 
   /**
-   * Deactivate an employee.
+   * Deactivate an employee while preserving historical records.
    */
   static async deactivateEmployee(
     companyId: string,
     employeeId: string,
     reason: string | undefined,
-    changedByUserId: string
+    actor: { id: string; name: string; email: string; role: string }
   ) {
     const current = await prisma.employee.findFirst({
       where: { id: employeeId, companyId },
     });
 
     if (!current) {
-      const err = new Error("Employee not found.");
-      (err as unknown as { statusCode: number; code: string }).statusCode = 404;
-      (err as NodeJS.ErrnoException).code = "NOT_FOUND";
-      throw err;
+      throw httpError("Employee not found.", 404, "NOT_FOUND");
     }
 
     if (current.status === EmploymentStatus.INACTIVE) {
-      const err = new Error("Employee is already inactive.");
-      (err as unknown as { statusCode: number; code: string }).statusCode = 409;
-      (err as NodeJS.ErrnoException).code = "CONFLICT";
-      throw err;
+      throw httpError("Employee is already inactive.", 409, "CONFLICT");
     }
 
     const updated = await prisma.employee.update({
@@ -309,10 +532,23 @@ export class EmployeeService {
             previousValue: current.status,
             newValue: EmploymentStatus.INACTIVE,
             reason,
-            changedById: changedByUserId,
+            changedById: actor.id,
           },
         },
       },
+    });
+
+    await logAudit({
+      companyId,
+      userId: actor.id,
+      userName: actor.name,
+      userEmail: actor.email,
+      userRole: actor.role,
+      action: "DEACTIVATE",
+      module: "EMPLOYEE",
+      recordId: updated.id,
+      description: `Deactivated employee "${updated.name}" (${updated.employeeCode})`,
+      details: { reason: reason || null },
     });
 
     return updated;
@@ -328,29 +564,30 @@ export class EmployeeService {
     });
 
     if (!exists) {
-      const err = new Error("Employee not found.");
-      (err as unknown as { statusCode: number; code: string }).statusCode = 404;
-      (err as NodeJS.ErrnoException).code = "NOT_FOUND";
-      throw err;
+      throw httpError("Employee not found.", 404, "NOT_FOUND");
     }
 
-    const history = await prisma.employmentHistory.findMany({
+    return prisma.employmentHistory.findMany({
       where: { employeeId, companyId },
       orderBy: { effectiveDate: "desc" },
       include: {
         changedBy: { select: { id: true, name: true } },
       },
     });
-
-    return history;
   }
 
   /**
-   * Get supervisory hierarchy mapping for the company.
+   * Get supervisory hierarchy mapping scoped to caller's authorized scope.
    */
-  static async getSupervisorsHierarchy(companyId: string) {
+  static async getSupervisorsHierarchy(companyId: string, scopeCtx: ScopeContext) {
+    const allowedIds = await getScopedEmployeeIdFilter(scopeCtx, { includeSelf: true });
+
     const employees = await prisma.employee.findMany({
-      where: { companyId, status: EmploymentStatus.ACTIVE },
+      where: {
+        companyId,
+        status: EmploymentStatus.ACTIVE,
+        ...(allowedIds !== null && { id: { in: allowedIds } }),
+      },
       select: {
         id: true,
         employeeCode: true,
@@ -362,7 +599,10 @@ export class EmployeeService {
         supervisorId: true,
         supervisor: { select: { id: true, name: true, employeeCode: true } },
         subordinates: {
-          where: { status: EmploymentStatus.ACTIVE },
+          where: {
+            status: EmploymentStatus.ACTIVE,
+            ...(allowedIds !== null && { id: { in: allowedIds } }),
+          },
           select: {
             id: true,
             name: true,

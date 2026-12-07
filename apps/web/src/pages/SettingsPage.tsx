@@ -19,18 +19,20 @@ const ROLE_PERMISSIONS: Record<string, string[]> = {
     "Leave policies, types, balances, and executive approvals",
     "Cross-department analytics and RFC-4180 audit exports",
   ],
-  HR: [
-    "Full employee lifecycle and onboarding master",
-    "Department and designation management",
-    "Direct attendance clock-in/out corrections with immutable audits",
+  HR_ADMIN: [
+    "Full employee lifecycle and onboarding management",
+    "Department and designation updates",
+    "Attendance review and authorized attendance corrections",
     "Leave type setup, balance allocations, and final HR approvals",
-    "Weekly and monthly company compliance reporting",
+    "Salary structure & payroll draft preparation (requires Owner finalization)",
+    "HR compliance reports and authorized exports",
   ],
-  MANAGER: [
-    "Departmental employee oversight",
+  DEPARTMENT_MANAGER: [
+    "Assigned department employee & staffing oversight",
     "Department attendance monitoring and shift assignments",
-    "Multi-stage department leave approvals",
-    "Departmental productivity and attendance reporting",
+    "Department leave review and recommendations to HR",
+    "Department task creation, assignment, and workload tracking",
+    "Department-scoped operational reports",
   ],
   SUPERVISOR: [
     "Supervised team attendance tracking",
@@ -181,7 +183,7 @@ export const SettingsPage: React.FC = () => {
               Active Role Capabilities — {currentRole}
             </h2>
             <p className="text-xs text-[#77716e]">
-              Based on Oppidan India Group RBAC security matrix, your account is permitted to perform the following:
+              Based on your company RBAC security matrix, your account is permitted to perform the following:
             </p>
           </div>
         </div>

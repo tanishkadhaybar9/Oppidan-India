@@ -44,7 +44,7 @@ const DAYS_OF_WEEK = [
 
 export const OrganizationSettingsPage: React.FC = () => {
   const { user } = useAuth();
-  const canEdit = user?.role === "OWNER" || user?.role === "HR";
+  const canEdit = user?.role === "OWNER";
 
   const [activeTab, setActiveTab] = useState<
     "profile" | "hours" | "attendance" | "leave" | "preferences"

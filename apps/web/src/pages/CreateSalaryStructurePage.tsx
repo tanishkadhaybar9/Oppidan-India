@@ -43,7 +43,7 @@ export function CreateSalaryStructurePage() {
   const [tds, setTds] = useState<number>(0);
   const [otherDeductions, setOtherDeductions] = useState<number>(0);
 
-  const canManage = ["OWNER", "HR"].includes(user?.role || "");
+  const canManage = user?.role === "HR_ADMIN";
 
   useEffect(() => {
     async function fetchEmployees() {

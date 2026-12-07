@@ -54,15 +54,7 @@ export class AssetController {
       const companyId = req.user!.companyId;
       const query = listAssetsQuerySchema.parse(req.query);
 
-      let employeeId: string | null = null;
-      if (req.user!.role === "EMPLOYEE") {
-        employeeId = await getLinkedEmployeeId(req.user!.id, companyId);
-      }
-
-      const result = await AssetService.listAssets(companyId, query, {
-        role: req.user!.role,
-        employeeId,
-      });
+      const result = await AssetService.listAssets(companyId, query, req.scopeContext!);
 
       res.status(200).json({
         success: true,
@@ -80,15 +72,7 @@ export class AssetController {
   static async getSummary(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const companyId = req.user!.companyId;
-      let employeeId: string | null = null;
-      if (req.user!.role === "EMPLOYEE") {
-        employeeId = await getLinkedEmployeeId(req.user!.id, companyId);
-      }
-
-      const summary = await AssetService.getSummaryStats(companyId, {
-        role: req.user!.role,
-        employeeId,
-      });
+      const summary = await AssetService.getSummaryStats(companyId, req.scopeContext!);
 
       res.status(200).json({
         success: true,
@@ -137,15 +121,7 @@ export class AssetController {
       const companyId = req.user!.companyId;
       const assetId = getParam(req.params.id);
 
-      let employeeId: string | null = null;
-      if (req.user!.role === "EMPLOYEE") {
-        employeeId = await getLinkedEmployeeId(req.user!.id, companyId);
-      }
-
-      const asset = await AssetService.getAssetById(companyId, assetId, {
-        role: req.user!.role,
-        employeeId,
-      });
+      const asset = await AssetService.getAssetById(companyId, assetId, req.scopeContext!);
 
       res.status(200).json({
         success: true,
@@ -210,7 +186,8 @@ export class AssetController {
         companyId,
         assetId,
         input,
-        req.user!.id
+        req.user!.id,
+        req.scopeContext!
       );
 
       res.status(200).json({
@@ -236,7 +213,8 @@ export class AssetController {
         companyId,
         assetId,
         input,
-        req.user!.id
+        req.user!.id,
+        req.scopeContext!
       );
 
       res.status(200).json({
@@ -262,7 +240,8 @@ export class AssetController {
         companyId,
         assetId,
         input,
-        req.user!.id
+        req.user!.id,
+        req.scopeContext!
       );
 
       res.status(200).json({
@@ -293,7 +272,8 @@ export class AssetController {
       const ticket = await AssetService.createMaintenanceTicket(
         companyId,
         input,
-        req.user!.id
+        req.user!.id,
+        req.scopeContext!
       );
 
       res.status(201).json({
@@ -339,7 +319,11 @@ export class AssetController {
       const companyId = req.user!.companyId;
       const query = listMaintenanceQuerySchema.parse(req.query);
 
-      const result = await AssetService.listMaintenanceTickets(companyId, query);
+      const result = await AssetService.listMaintenanceTickets(
+        companyId,
+        query,
+        req.scopeContext!
+      );
 
       res.status(200).json({
         success: true,
@@ -359,7 +343,11 @@ export class AssetController {
       const companyId = req.user!.companyId;
       const ticketId = getParam(req.params.ticketId || req.params.id);
 
-      const ticket = await AssetService.getMaintenanceTicket(companyId, ticketId);
+      const ticket = await AssetService.getMaintenanceTicket(
+        companyId,
+        ticketId,
+        req.scopeContext!
+      );
 
       res.status(200).json({
         success: true,

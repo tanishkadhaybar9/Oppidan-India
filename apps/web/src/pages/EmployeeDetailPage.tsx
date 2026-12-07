@@ -37,7 +37,7 @@ const EVENT_LABELS: Record<string, string> = {
   DEACTIVATED: "Employee Deactivated",
 };
 
-const CAN_MANAGE = ["OWNER", "HR"];
+const CAN_MANAGE = ["OWNER", "HR_ADMIN"];
 
 export const EmployeeDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();

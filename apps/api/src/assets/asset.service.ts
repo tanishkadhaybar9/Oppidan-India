@@ -16,6 +16,12 @@ import {
   MaintenanceStatus,
   UserRole,
 } from "../generated/prisma/client.js";
+import {
+  type ScopeContext,
+  getScopedEmployeeIdFilter,
+  canAccessEmployeeRecord,
+} from "../permissions/scope.js";
+import { logAudit } from "../audit/audit.service.js";
 
 interface CustomError extends Error {
   statusCode?: number;
@@ -81,7 +87,7 @@ export class AssetService {
   static async getAssetById(
     companyId: string,
     assetId: string,
-    userScope?: { role: UserRole; employeeId?: string | null }
+    scopeCtx: ScopeContext
   ) {
     const asset = await prisma.asset.findFirst({
       where: {
@@ -128,11 +134,33 @@ export class AssetService {
       throw createError("Asset not found", 404, "NOT_FOUND");
     }
 
-    // Role-based visibility check: EMPLOYEE can only view their own allocated asset
-    if (userScope?.role === UserRole.EMPLOYEE) {
-      if (!userScope.employeeId || asset.assignedEmployeeId !== userScope.employeeId) {
+    if (scopeCtx.scope === "OWN") {
+      if (!scopeCtx.employeeId || asset.assignedEmployeeId !== scopeCtx.employeeId) {
         throw createError(
           "Forbidden: You only have access to your own allocated assets",
+          403,
+          "FORBIDDEN"
+        );
+      }
+    } else if (scopeCtx.scope === "SUPERVISED") {
+      const isAvailable = asset.status === AssetStatus.AVAILABLE && !asset.assignedEmployeeId;
+      const isAllowedEmp =
+        asset.assignedEmployeeId &&
+        (await canAccessEmployeeRecord(scopeCtx, asset.assignedEmployeeId));
+      if (!isAvailable && !isAllowedEmp) {
+        throw createError(
+          "Forbidden: You can only view assets within your supervision scope or available inventory",
+          403,
+          "FORBIDDEN"
+        );
+      }
+    } else if (scopeCtx.scope === "DEPARTMENT") {
+      const isAllowedEmp =
+        asset.assignedEmployeeId &&
+        (await canAccessEmployeeRecord(scopeCtx, asset.assignedEmployeeId));
+      if (!isAllowedEmp) {
+        throw createError(
+          "Forbidden: You can only view assets allocated to your department",
           403,
           "FORBIDDEN"
         );
@@ -143,28 +171,43 @@ export class AssetService {
   }
 
   /**
-   * List assets with search, filtering, and role scoping.
+   * List assets with search, filtering, and role/department/supervision scoping.
    */
   static async listAssets(
     companyId: string,
     query: ListAssetsQuery,
-    userScope?: { role: UserRole; employeeId?: string | null }
+    scopeCtx: ScopeContext
   ) {
     const { search, category, condition, status, isAvailable, employeeId, page, limit } = query;
     const skip = (page - 1) * limit;
 
+    const allowedIds = await getScopedEmployeeIdFilter(scopeCtx, { includeSelf: true });
+    if (employeeId && allowedIds !== null && !allowedIds.includes(employeeId)) {
+      throw createError(
+        "Forbidden: You are not authorized to view assets for this employee",
+        403,
+        "FORBIDDEN"
+      );
+    }
+
     const where: any = { companyId };
 
-    // Role Scoping:
-    // If EMPLOYEE: can only list assets assigned to themselves
-    if (userScope?.role === UserRole.EMPLOYEE) {
-      if (!userScope.employeeId) {
-        return {
-          assets: [],
-          pagination: { total: 0, page, limit, pages: 0 },
-        };
+    if (scopeCtx.scope === "OWN") {
+      if (!scopeCtx.employeeId) {
+        return { assets: [], pagination: { total: 0, page, limit, pages: 0 } };
       }
-      where.assignedEmployeeId = userScope.employeeId;
+      where.assignedEmployeeId = scopeCtx.employeeId;
+    } else if (scopeCtx.scope === "SUPERVISED") {
+      if (employeeId) {
+        where.assignedEmployeeId = employeeId;
+      } else {
+        where.OR = [
+          { assignedEmployeeId: { in: allowedIds || [] } },
+          { status: AssetStatus.AVAILABLE, assignedEmployeeId: null },
+        ];
+      }
+    } else if (scopeCtx.scope === "DEPARTMENT") {
+      where.assignedEmployeeId = employeeId ? employeeId : { in: allowedIds || [] };
     } else if (employeeId) {
       where.assignedEmployeeId = employeeId;
     }
@@ -341,10 +384,10 @@ export class AssetService {
    */
   static async getSummaryStats(
     companyId: string,
-    userScope?: { role: UserRole; employeeId?: string | null }
+    scopeCtx: ScopeContext
   ) {
-    if (userScope?.role === UserRole.EMPLOYEE) {
-      const empId = userScope.employeeId;
+    if (scopeCtx.scope === "OWN") {
+      const empId = scopeCtx.employeeId;
       if (!empId) {
         return { total: 0, available: 0, assigned: 0, underMaintenance: 0, retired: 0, disposed: 0 };
       }
@@ -355,6 +398,26 @@ export class AssetService {
         total: myCount,
         available: 0,
         assigned: myCount,
+        underMaintenance: 0,
+        retired: 0,
+        disposed: 0,
+      };
+    }
+
+    if (scopeCtx.scope === "DEPARTMENT" || scopeCtx.scope === "SUPERVISED") {
+      const allowedIds = await getScopedEmployeeIdFilter(scopeCtx, { includeSelf: true });
+      const [assigned, available] = await Promise.all([
+        prisma.asset.count({
+          where: { companyId, assignedEmployeeId: { in: allowedIds || [] } },
+        }),
+        scopeCtx.scope === "SUPERVISED"
+          ? prisma.asset.count({ where: { companyId, status: AssetStatus.AVAILABLE } })
+          : Promise.resolve(0),
+      ]);
+      return {
+        total: assigned + available,
+        available,
+        assigned,
         underMaintenance: 0,
         retired: 0,
         disposed: 0,
@@ -429,9 +492,20 @@ export class AssetService {
     companyId: string,
     assetId: string,
     input: AssignAssetInput,
-    assignedById: string
+    assignedById: string,
+    scopeCtx?: ScopeContext
   ) {
-    return await prisma.$transaction(async (tx) => {
+    if (scopeCtx && scopeCtx.role === UserRole.SUPERVISOR) {
+      if (!scopeCtx.supervisedEmployeeIds.includes(input.employeeId)) {
+        throw createError(
+          "Forbidden: Supervisors can only assign assets to their supervised employees",
+          403,
+          "FORBIDDEN"
+        );
+      }
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
       // 1. Fetch asset with lock/fresh check
       const asset = await tx.asset.findFirst({
         where: { id: assetId, companyId },
@@ -518,6 +592,18 @@ export class AssetService {
 
       return { asset: updatedAsset, assignment };
     });
+
+    await logAudit({
+      companyId,
+      userId: assignedById,
+      action: "ASSET_ASSIGNED",
+      module: "ASSET",
+      recordId: assetId,
+      description: `Assigned asset ${result.asset.assetCode} to ${result.assignment.employee.name}`,
+      details: { employeeId: input.employeeId, assignmentId: result.assignment.id },
+    });
+
+    return result;
   }
 
   /**
@@ -527,9 +613,27 @@ export class AssetService {
     companyId: string,
     assetId: string,
     input: ReturnAssetInput,
-    returnedById: string
+    returnedById: string,
+    scopeCtx?: ScopeContext
   ) {
-    return await prisma.$transaction(async (tx) => {
+    if (scopeCtx && scopeCtx.role === UserRole.SUPERVISOR) {
+      const existingAsset = await prisma.asset.findFirst({
+        where: { id: assetId, companyId },
+        select: { assignedEmployeeId: true },
+      });
+      if (
+        existingAsset?.assignedEmployeeId &&
+        !scopeCtx.supervisedEmployeeIds.includes(existingAsset.assignedEmployeeId)
+      ) {
+        throw createError(
+          "Forbidden: Supervisors can only process returns for their supervised employees",
+          403,
+          "FORBIDDEN"
+        );
+      }
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
       const asset = await tx.asset.findFirst({
         where: { id: assetId, companyId },
         include: { assignedEmployee: true },
@@ -606,6 +710,18 @@ export class AssetService {
         message: `Asset returned successfully. Status is now ${nextStatus}.`,
       };
     });
+
+    await logAudit({
+      companyId,
+      userId: returnedById,
+      action: "ASSET_RETURNED",
+      module: "ASSET",
+      recordId: assetId,
+      description: `Recorded return of asset ${result.asset.assetCode} (condition: ${result.asset.condition})`,
+      details: { status: result.asset.status, condition: result.asset.condition },
+    });
+
+    return result;
   }
 
   /**
@@ -615,9 +731,28 @@ export class AssetService {
     companyId: string,
     assetId: string,
     input: TransferAssetInput,
-    transferredById: string
+    transferredById: string,
+    scopeCtx?: ScopeContext
   ) {
-    return await prisma.$transaction(async (tx) => {
+    if (scopeCtx && scopeCtx.role === UserRole.SUPERVISOR) {
+      const existingAsset = await prisma.asset.findFirst({
+        where: { id: assetId, companyId },
+        select: { assignedEmployeeId: true },
+      });
+      if (
+        !existingAsset?.assignedEmployeeId ||
+        !scopeCtx.supervisedEmployeeIds.includes(existingAsset.assignedEmployeeId) ||
+        !scopeCtx.supervisedEmployeeIds.includes(input.targetEmployeeId)
+      ) {
+        throw createError(
+          "Forbidden: Supervisors can only transfer assets between their supervised employees",
+          403,
+          "FORBIDDEN"
+        );
+      }
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
       const asset = await tx.asset.findFirst({
         where: { id: assetId, companyId },
       });
@@ -720,6 +855,18 @@ export class AssetService {
 
       return { asset: updatedAsset, assignment: newAssignment };
     });
+
+    await logAudit({
+      companyId,
+      userId: transferredById,
+      action: "ASSET_TRANSFERRED",
+      module: "ASSET",
+      recordId: assetId,
+      description: `Transferred asset ${result.asset.assetCode} to ${result.assignment.employee.name}`,
+      details: { targetEmployeeId: input.targetEmployeeId },
+    });
+
+    return result;
   }
 
   // =========================================================================
@@ -732,8 +879,26 @@ export class AssetService {
   static async createMaintenanceTicket(
     companyId: string,
     input: CreateMaintenanceInput,
-    createdById: string
+    createdById: string,
+    scopeCtx?: ScopeContext
   ) {
+    if (scopeCtx && scopeCtx.role === UserRole.SUPERVISOR) {
+      const assetCheck = await prisma.asset.findFirst({
+        where: { id: input.assetId, companyId },
+        select: { assignedEmployeeId: true, status: true },
+      });
+      if (
+        assetCheck?.assignedEmployeeId &&
+        !scopeCtx.supervisedEmployeeIds.includes(assetCheck.assignedEmployeeId)
+      ) {
+        throw createError(
+          "Forbidden: Supervisors can only report maintenance for supervised team or available assets",
+          403,
+          "FORBIDDEN"
+        );
+      }
+    }
+
     return await prisma.$transaction(async (tx) => {
       const asset = await tx.asset.findFirst({
         where: { id: input.assetId, companyId },
@@ -882,11 +1047,24 @@ export class AssetService {
   /**
    * List all maintenance tickets in company with filters & search.
    */
-  static async listMaintenanceTickets(companyId: string, query: ListMaintenanceQuery) {
+  static async listMaintenanceTickets(
+    companyId: string,
+    query: ListMaintenanceQuery,
+    scopeCtx?: ScopeContext
+  ) {
     const { search, status, priority, assetId, page, limit } = query;
     const skip = (page - 1) * limit;
 
     const where: any = { companyId };
+    if (scopeCtx && (scopeCtx.scope === "DEPARTMENT" || scopeCtx.scope === "SUPERVISED")) {
+      const allowedIds = await getScopedEmployeeIdFilter(scopeCtx, { includeSelf: true });
+      where.asset = {
+        OR: [
+          { assignedEmployeeId: { in: allowedIds || [] } },
+          ...(scopeCtx.scope === "SUPERVISED" ? [{ assignedEmployeeId: null }] : []),
+        ],
+      };
+    }
     if (status) where.status = status;
     if (priority) where.priority = priority;
     if (assetId) where.assetId = assetId;
@@ -939,7 +1117,11 @@ export class AssetService {
   /**
    * Get single maintenance ticket.
    */
-  static async getMaintenanceTicket(companyId: string, ticketId: string) {
+  static async getMaintenanceTicket(
+    companyId: string,
+    ticketId: string,
+    scopeCtx?: ScopeContext
+  ) {
     const ticket = await prisma.assetMaintenance.findFirst({
       where: {
         companyId,
@@ -956,6 +1138,15 @@ export class AssetService {
 
     if (!ticket) {
       throw createError("Maintenance ticket not found", 404, "NOT_FOUND");
+    }
+
+    if (scopeCtx && (scopeCtx.scope === "DEPARTMENT" || scopeCtx.scope === "SUPERVISED")) {
+      if (ticket.asset.assignedEmployeeId) {
+        const allowed = await canAccessEmployeeRecord(scopeCtx, ticket.asset.assignedEmployeeId);
+        if (!allowed) {
+          throw createError("Forbidden: Maintenance ticket is outside your authorized scope", 403, "FORBIDDEN");
+        }
+      }
     }
 
     return ticket;

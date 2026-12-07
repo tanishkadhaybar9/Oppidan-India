@@ -26,7 +26,7 @@ import { PageContainer, PageHeader } from "../components/common";
 
 export const DepartmentsPage: React.FC = () => {
   const { user } = useAuth();
-  const canManage = user?.role === "OWNER" || user?.role === "HR";
+  const canManage = user?.role === "OWNER";
 
   const [departments, setDepartments] = useState<Department[]>([]);
   const [loading, setLoading] = useState(true);

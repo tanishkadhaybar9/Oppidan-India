@@ -71,8 +71,8 @@ const STATUSES: Array<{ value: AssetStatus; label: string }> = [
 export function AssetListPage() {
   const { user } = useAuth();
   const role = user?.role ?? "EMPLOYEE";
-  const canCreate = ["OWNER", "HR"].includes(role);
-  const canViewAll = ["OWNER", "HR", "MANAGER", "SUPERVISOR"].includes(role);
+  const canCreate = role === "OWNER";
+  const canViewAll = ["OWNER", "HR_ADMIN", "DEPARTMENT_MANAGER", "SUPERVISOR"].includes(role);
 
   const [searchParams] = useSearchParams();
   const [assets, setAssets] = useState<Asset[]>([]);

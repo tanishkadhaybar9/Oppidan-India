@@ -14,12 +14,12 @@ router.post("/clock-out", requirePermission(Permission.ATTENDANCE_CLOCK), Attend
 router.get("/me/today", requirePermission(Permission.ATTENDANCE_READ_OWN), AttendanceController.getToday);
 router.get("/me/history", requirePermission(Permission.ATTENDANCE_READ_OWN), AttendanceController.getMyHistory);
 
-// Daily Attendance Log (HR/Manager/Owner)
+// Daily Attendance Log (Company / Department / Supervised Scope)
 router.get("/daily", requirePermission(Permission.ATTENDANCE_READ_ALL), AttendanceController.getDaily);
 
 // Correction Workflow
 router.post("/:id/correction-request", requirePermission(Permission.ATTENDANCE_CORRECTION_REQUEST), AttendanceController.requestCorrection);
-router.get("/correction-requests", requirePermission(Permission.ATTENDANCE_CORRECT), AttendanceController.listCorrectionRequests);
+router.get("/correction-requests", requirePermission(Permission.ATTENDANCE_CORRECTION_READ), AttendanceController.listCorrectionRequests);
 router.patch("/correction-requests/:id/review", requirePermission(Permission.ATTENDANCE_CORRECTION_APPROVE), AttendanceController.reviewCorrection);
 router.patch("/:id/correct", requirePermission(Permission.ATTENDANCE_CORRECT), AttendanceController.hrDirectCorrection);
 

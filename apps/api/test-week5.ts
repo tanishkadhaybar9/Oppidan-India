@@ -2,6 +2,8 @@ import "dotenv/config";
 import http from "http";
 import app from "./src/server.js";
 import { prisma } from "./src/lib/prisma.js";
+import { generateAccessToken } from "./src/utils/jwt.js";
+import { UserRole, UserStatus } from "./src/generated/prisma/client.js";
 
 let server: http.Server | undefined;
 let baseUrl = "http://localhost:5000";
@@ -54,18 +56,28 @@ async function main() {
     const employeeEmail = `emp-${ts}@assetcorp.com`;
     const password = "TestPass@123";
 
-    // ─── 1. Register owner ──────────────────────────────────────────────
-    console.log("\n--- 1. SETUP: Register & Login ---");
-    const regRes = await request("POST", "/api/auth/register", {
-      name: "Asset Owner",
-      email,
-      password,
-      confirmPassword: password,
-      companyName: `AssetCorp ${ts}`,
+    // ─── 1. Setup Owner fixture (public self-registration disabled) ──────
+    console.log("\n--- 1. SETUP: Owner Fixture ---");
+    const companyA = await prisma.company.create({
+      data: { name: `AssetCorp ${ts}` },
     });
-    if (!regRes.success || !regRes.data?.accessToken) fail("Registration failed", regRes);
-    const ownerToken = regRes.data.accessToken;
-    log("Owner registered & authenticated");
+    const ownerUser = await prisma.user.create({
+      data: {
+        name: "Asset Owner",
+        email,
+        passwordHash: "fixture-hash",
+        role: UserRole.OWNER,
+        status: UserStatus.ACTIVE,
+        companyId: companyA.id,
+      },
+    });
+    const ownerToken = generateAccessToken({
+      userId: ownerUser.id,
+      email: ownerUser.email,
+      role: ownerUser.role,
+      companyId: ownerUser.companyId,
+    });
+    log("Owner fixture created & authenticated");
 
     // ─── 2. Create employees to use for allocation tests ────────────────
     console.log("\n--- 2. SETUP: Create Employee Records ---");
@@ -296,15 +308,26 @@ async function main() {
     // ─── 6. DAY 26: Permissions & Tenant Isolation ────────────────────────
     console.log("\n--- 6. SECURITY: Permissions & Tenant Isolation ---");
 
-    // Register a second company (different tenant)
-    const otherReg = await request("POST", "/api/auth/register", {
-      name: "Hacker Owner",
-      email: `hacker-${ts}@othercorp.com`,
-      password,
-      confirmPassword: password,
-      companyName: `OtherCorp ${ts}`,
+    // Provision a second company (different tenant)
+    const companyB = await prisma.company.create({
+      data: { name: `OtherCorp ${ts}` },
     });
-    const hackerToken = otherReg.data?.accessToken;
+    const hackerUser = await prisma.user.create({
+      data: {
+        name: "Hacker Owner",
+        email: `hacker-${ts}@othercorp.com`,
+        passwordHash: "fixture-hash",
+        role: UserRole.OWNER,
+        status: UserStatus.ACTIVE,
+        companyId: companyB.id,
+      },
+    });
+    const hackerToken = generateAccessToken({
+      userId: hackerUser.id,
+      email: hackerUser.email,
+      role: hackerUser.role,
+      companyId: hackerUser.companyId,
+    });
 
     // Try to read first company's asset with other company's token — should fail
     const crossTenantRead = await request("GET", `/api/assets/${assetId}`, undefined, hackerToken);

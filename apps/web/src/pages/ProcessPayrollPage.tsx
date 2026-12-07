@@ -32,7 +32,7 @@ const YEAR_OPTIONS = [
 export function ProcessPayrollPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const canManage = ["OWNER", "HR"].includes(user?.role || "");
+  const canManage = user?.role === "HR_ADMIN";
 
   const [step, setStep] = useState(1);
   const [month, setMonth] = useState(new Date().getMonth() + 1);

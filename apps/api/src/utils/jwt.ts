@@ -7,6 +7,8 @@ export interface AccessTokenPayload {
   email: string;
   role: UserRole;
   companyId: string;
+  iat?: number;
+  exp?: number;
 }
 
 export interface RefreshTokenPayload {
@@ -14,10 +16,19 @@ export interface RefreshTokenPayload {
   tokenId: string; // UUID to correlate token
 }
 
-const JWT_ACCESS_SECRET: Secret = process.env.JWT_ACCESS_SECRET || "default_access_secret_change_me_in_env";
+function getSecret(envVar: string, devFallback: string): Secret {
+  const val = process.env[envVar];
+  if (val && val.trim().length > 0) return val;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(`Missing required environment secret: ${envVar}`);
+  }
+  return devFallback;
+}
+
+const JWT_ACCESS_SECRET: Secret = getSecret("JWT_ACCESS_SECRET", "dev_only_access_secret_change_in_env");
 const JWT_ACCESS_EXPIRES_IN = process.env.JWT_ACCESS_EXPIRES_IN || "15m";
 
-const JWT_REFRESH_SECRET: Secret = process.env.JWT_REFRESH_SECRET || "default_refresh_secret_change_me_in_env";
+const JWT_REFRESH_SECRET: Secret = getSecret("JWT_REFRESH_SECRET", "dev_only_refresh_secret_change_in_env");
 const JWT_REFRESH_EXPIRES_IN = process.env.JWT_REFRESH_EXPIRES_IN || "7d";
 
 /**

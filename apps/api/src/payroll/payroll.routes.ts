@@ -1,12 +1,11 @@
 import { Router } from "express";
 import { authenticate } from "../middleware/authenticate.js";
-import { requirePermission } from "../middleware/authorize.js";
+import { requirePermission, requireAnyPermission } from "../middleware/authorize.js";
 import { Permission } from "../permissions/permissions.js";
 import { PayrollController } from "./payroll.controller.js";
 
 const router = Router();
 
-// All payroll routes require authentication
 router.use(authenticate);
 
 // ─── Dashboard & Analytics ──────────────────────────────────────────────────
@@ -31,7 +30,7 @@ router.get(
 
 router.get(
   "/salary-structures/employee/:employeeId",
-  requirePermission(Permission.SALARY_STRUCTURE_READ_OWN),
+  requireAnyPermission(Permission.SALARY_STRUCTURE_READ, Permission.SALARY_STRUCTURE_READ_OWN),
   PayrollController.getSalaryStructureByEmployee
 );
 
@@ -47,7 +46,7 @@ router.patch(
   PayrollController.updateSalaryStructure
 );
 
-// ─── Payroll Processing Workflows ───────────────────────────────────────────
+// ─── Payroll Draft Processing & Editing (HR_ADMIN) ──────────────────────────
 router.get(
   "/preview",
   requirePermission(Permission.PAYROLL_PROCESS),
@@ -58,6 +57,12 @@ router.post(
   "/process",
   requirePermission(Permission.PAYROLL_PROCESS),
   PayrollController.processPayroll
+);
+
+router.patch(
+  "/:id/draft",
+  requirePermission(Permission.PAYROLL_DRAFT_MANAGE),
+  PayrollController.updateDraft
 );
 
 // ─── Employee Self-Service ──────────────────────────────────────────────────
@@ -73,7 +78,7 @@ router.get(
   PayrollController.getMyPayslips
 );
 
-// ─── Payroll History & Records ──────────────────────────────────────────────
+// ─── Payroll History, Detail & Finalization ─────────────────────────────────
 router.get(
   "/",
   requirePermission(Permission.PAYROLL_READ),
@@ -82,15 +87,14 @@ router.get(
 
 router.get(
   "/:id",
-  requirePermission(Permission.PAYROLL_READ_OWN),
+  requireAnyPermission(Permission.PAYROLL_READ, Permission.PAYROLL_READ_OWN),
   PayrollController.getById
 );
 
 router.patch(
   "/:id/status",
-  requirePermission(Permission.PAYROLL_MANAGE),
+  requireAnyPermission(Permission.PAYROLL_DRAFT_MANAGE, Permission.PAYROLL_FINALIZE),
   PayrollController.updateStatus
 );
 
 export default router;
-

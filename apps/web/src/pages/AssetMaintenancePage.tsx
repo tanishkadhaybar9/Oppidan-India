@@ -81,7 +81,7 @@ function StatusBadge({ status }: { status: MaintenanceStatus }) {
 export const AssetMaintenancePage: React.FC = () => {
   const { user } = useAuth();
   const role = user?.role ?? "EMPLOYEE";
-  const canManage = ["OWNER", "HR", "MANAGER", "SUPERVISOR"].includes(role);
+  const canManage = ["OWNER", "SUPERVISOR"].includes(role);
 
   const [tickets, setTickets] = useState<AssetMaintenance[]>([]);
   const [pagination, setPagination] = useState({ total: 0, page: 1, limit: 15, pages: 1 });

@@ -1,5 +1,6 @@
 import { prisma } from "../lib/prisma.js";
 import type { ReportFilterQuery } from "./reports.validation.js";
+import { type ScopeContext, getScopedEmployeeIdFilter } from "../permissions/scope.js";
 import type {
   ReportsDashboardStats,
   EmployeeReportData,
@@ -10,16 +11,52 @@ import type {
   TaskReportData,
 } from "./reports.types.js";
 
+function forbidden(msg: string) {
+  const err = new Error(msg) as Error & { statusCode: number };
+  err.statusCode = 403;
+  return err;
+}
+
 export class ReportsService {
+  private async resolveAllowedEmployeeIds(
+    scopeCtx: ScopeContext | undefined,
+    query: ReportFilterQuery
+  ): Promise<string[] | null> {
+    if (!scopeCtx || scopeCtx.scope === "COMPANY") return null;
+
+    if (
+      scopeCtx.scope === "DEPARTMENT" &&
+      query.departmentId &&
+      !scopeCtx.managedDepartmentIds.includes(query.departmentId)
+    ) {
+      throw forbidden("Forbidden: You cannot view reports for another department.");
+    }
+
+    const allowedIds = (await getScopedEmployeeIdFilter(scopeCtx, { includeSelf: true })) || [];
+    if (query.employeeId && !allowedIds.includes(query.employeeId)) {
+      throw forbidden("Forbidden: You cannot view reports for employees outside your scope.");
+    }
+    return allowedIds;
+  }
+
   /**
-   * Reports Dashboard Summary Overview
+   * Reports Dashboard Summary Overview (scoped by role)
    */
-  async getDashboardStats(companyId: string): Promise<ReportsDashboardStats> {
+  async getDashboardStats(
+    companyId: string,
+    scopeCtx?: ScopeContext
+  ): Promise<ReportsDashboardStats> {
     const today = new Date();
     const todayStr = today.toISOString().split("T")[0];
 
     const currentMonth = today.getUTCMonth() + 1;
     const currentYear = today.getUTCFullYear();
+
+    const allowedIds = scopeCtx
+      ? await getScopedEmployeeIdFilter(scopeCtx, { includeSelf: true })
+      : null;
+    const isCompanyScope = !scopeCtx || scopeCtx.scope === "COMPANY";
+    const empFilter = allowedIds !== null ? { in: allowedIds } : undefined;
 
     const [
       totalEmployees,
@@ -33,35 +70,70 @@ export class ReportsService {
       totalTasks,
       completedTasks,
     ] = await Promise.all([
-      prisma.employee.count({ where: { companyId, status: "ACTIVE" } }),
-      prisma.department.count({ where: { companyId, status: "ACTIVE" } }),
+      prisma.employee.count({
+        where: { companyId, status: "ACTIVE", ...(empFilter && { id: empFilter }) },
+      }),
+      scopeCtx?.scope === "DEPARTMENT"
+        ? Promise.resolve(scopeCtx.managedDepartmentIds.length)
+        : prisma.department.count({ where: { companyId, status: "ACTIVE" } }),
       prisma.attendance.count({
         where: {
           companyId,
           attendanceDate: todayStr,
           status: { in: ["PRESENT", "LATE", "HALF_DAY"] },
+          ...(empFilter && { employeeId: empFilter }),
         },
       }),
       prisma.leaveRequest.count({
         where: {
           companyId,
           status: { in: ["PENDING_SUPERVISOR", "PENDING_MANAGER", "PENDING_HR"] },
+          ...(empFilter && { employeeId: empFilter }),
         },
       }),
       prisma.leaveRequest.count({
         where: {
           companyId,
           status: "APPROVED",
+          ...(empFilter && { employeeId: empFilter }),
         },
       }),
-      prisma.asset.count({ where: { companyId } }),
-      prisma.asset.count({ where: { companyId, status: "ASSIGNED" } }),
-      prisma.payroll.findMany({
-        where: { companyId, month: currentMonth, year: currentYear },
-        select: { netSalary: true },
+      prisma.asset.count({
+        where: {
+          companyId,
+          ...(empFilter && { assignedEmployeeId: empFilter }),
+        },
       }),
-      prisma.task.count({ where: { companyId } }),
-      prisma.task.count({ where: { companyId, status: "COMPLETED" } }),
+      prisma.asset.count({
+        where: {
+          companyId,
+          status: "ASSIGNED",
+          ...(empFilter && { assignedEmployeeId: empFilter }),
+        },
+      }),
+      isCompanyScope
+        ? prisma.payroll.findMany({
+            where: { companyId, month: currentMonth, year: currentYear },
+            select: { netSalary: true },
+          })
+        : Promise.resolve([]),
+      prisma.task.count({
+        where: {
+          companyId,
+          ...(scopeCtx?.scope === "DEPARTMENT"
+            ? { departmentId: { in: scopeCtx.managedDepartmentIds } }
+            : empFilter && { assignedEmployeeId: empFilter }),
+        },
+      }),
+      prisma.task.count({
+        where: {
+          companyId,
+          status: "COMPLETED",
+          ...(scopeCtx?.scope === "DEPARTMENT"
+            ? { departmentId: { in: scopeCtx.managedDepartmentIds } }
+            : empFilter && { assignedEmployeeId: empFilter }),
+        },
+      }),
     ]);
 
     const monthlyPayrollExpenditure = monthPayrolls.reduce(
@@ -84,14 +156,20 @@ export class ReportsService {
   }
 
   /**
-   * Employee Reports
+   * Employee Reports (scoped by role)
    */
-  async getEmployeeReport(companyId: string, query: ReportFilterQuery): Promise<EmployeeReportData> {
+  async getEmployeeReport(
+    companyId: string,
+    query: ReportFilterQuery,
+    scopeCtx?: ScopeContext
+  ): Promise<EmployeeReportData> {
     const { departmentId, status, limit } = query;
+    const allowedIds = await this.resolveAllowedEmployeeIds(scopeCtx, query);
 
     const employees = await prisma.employee.findMany({
       where: {
         companyId,
+        ...(allowedIds !== null && { id: { in: allowedIds } }),
         ...(departmentId && { departmentId }),
         ...(status && { status: status as any }),
       },
@@ -148,14 +226,20 @@ export class ReportsService {
   }
 
   /**
-   * Attendance Reports
+   * Attendance Reports (scoped by role)
    */
-  async getAttendanceReport(companyId: string, query: ReportFilterQuery): Promise<AttendanceReportData> {
+  async getAttendanceReport(
+    companyId: string,
+    query: ReportFilterQuery,
+    scopeCtx?: ScopeContext
+  ): Promise<AttendanceReportData> {
     const { startDate, endDate, departmentId, employeeId, status, limit } = query;
+    const allowedIds = await this.resolveAllowedEmployeeIds(scopeCtx, query);
 
     const attendances = await prisma.attendance.findMany({
       where: {
         companyId,
+        ...(allowedIds !== null && !employeeId && { employeeId: { in: allowedIds } }),
         ...(departmentId && { employee: { departmentId } }),
         ...(employeeId && { employeeId }),
         ...(status && { status: status as any }),
@@ -221,14 +305,20 @@ export class ReportsService {
   }
 
   /**
-   * Leave Reports
+   * Leave Reports (scoped by role)
    */
-  async getLeaveReport(companyId: string, query: ReportFilterQuery): Promise<LeaveReportData> {
+  async getLeaveReport(
+    companyId: string,
+    query: ReportFilterQuery,
+    scopeCtx?: ScopeContext
+  ): Promise<LeaveReportData> {
     const { startDate, endDate, departmentId, employeeId, status, limit } = query;
+    const allowedIds = await this.resolveAllowedEmployeeIds(scopeCtx, query);
 
     const leaves = await prisma.leaveRequest.findMany({
       where: {
         companyId,
+        ...(allowedIds !== null && !employeeId && { employeeId: { in: allowedIds } }),
         ...(departmentId && { employee: { departmentId } }),
         ...(employeeId && { employeeId }),
         ...(status && { status: status as any }),
@@ -297,14 +387,20 @@ export class ReportsService {
   }
 
   /**
-   * Asset Reports
+   * Asset Reports (scoped by role)
    */
-  async getAssetReport(companyId: string, query: ReportFilterQuery): Promise<AssetReportData> {
+  async getAssetReport(
+    companyId: string,
+    query: ReportFilterQuery,
+    scopeCtx?: ScopeContext
+  ): Promise<AssetReportData> {
     const { departmentId, status, limit } = query;
+    const allowedIds = await this.resolveAllowedEmployeeIds(scopeCtx, query);
 
     const assets = await prisma.asset.findMany({
       where: {
         companyId,
+        ...(allowedIds !== null && { assignedEmployeeId: { in: allowedIds } }),
         ...(departmentId && { assignedEmployee: { departmentId } }),
         ...(status && { status: status as any }),
       },
@@ -453,14 +549,26 @@ export class ReportsService {
   }
 
   /**
-   * Task Reports (Integrated with Week 6 Task Management)
+   * Task Reports (Integrated with Week 6 Task Management, scoped by role)
    */
-  async getTaskReport(companyId: string, query: ReportFilterQuery): Promise<TaskReportData> {
+  async getTaskReport(
+    companyId: string,
+    query: ReportFilterQuery,
+    scopeCtx?: ScopeContext
+  ): Promise<TaskReportData> {
     const { departmentId, employeeId, status, limit } = query;
+    const allowedIds = await this.resolveAllowedEmployeeIds(scopeCtx, query);
 
     const tasks = await prisma.task.findMany({
       where: {
         companyId,
+        ...(scopeCtx?.scope === "DEPARTMENT" && {
+          departmentId: { in: scopeCtx.managedDepartmentIds },
+        }),
+        ...(scopeCtx?.scope === "SUPERVISED" &&
+          !employeeId && {
+            assignedEmployeeId: { in: allowedIds || [] },
+          }),
         ...(departmentId && { departmentId }),
         ...(employeeId && { assignedEmployeeId: employeeId }),
         ...(status && { status: status as any }),

@@ -8,10 +8,29 @@ const router = Router();
 
 router.use(authenticate);
 
-// Read settings (accessible by all authenticated members for company timezone/preferences, or OWNER/HR)
-router.get("/", settingsController.getAllSettings);
+// Safe locale/working-hours preferences for authenticated employees (timezone, dateFormat, workingDays)
+router.get("/locale", settingsController.getLocaleSettings);
 
-// Update settings (requires OWNER or HR with COMPANY_SETTINGS_MANAGE permission)
+// Full company settings & policies (OWNER & HR_ADMIN view only)
+router.get(
+  "/",
+  requirePermission(Permission.COMPANY_SETTINGS_READ),
+  settingsController.getAllSettings
+);
+
+router.get(
+  "/policies",
+  requirePermission(Permission.COMPANY_POLICIES_READ),
+  settingsController.getPolicies
+);
+
+router.patch(
+  "/policies",
+  requirePermission(Permission.COMPANY_POLICIES_MANAGE),
+  settingsController.updatePolicies
+);
+
+// Update company settings (OWNER only via COMPANY_SETTINGS_MANAGE)
 router.patch(
   "/organization",
   requirePermission(Permission.COMPANY_SETTINGS_MANAGE),
@@ -43,4 +62,3 @@ router.patch(
 );
 
 export default router;
-

@@ -8,7 +8,11 @@ const router = Router();
 
 router.use(authenticate);
 
-router.get("/roles/matrix", userController.getRolesMatrix);
+router.get(
+  "/roles/matrix",
+  requirePermission(Permission.ROLE_READ),
+  userController.getRolesMatrix
+);
 
 router.get(
   "/",
@@ -40,5 +44,10 @@ router.patch(
   userController.updateUserStatus
 );
 
-export default router;
+router.post(
+  "/:id/reset-access",
+  requirePermission(Permission.USER_MANAGE),
+  userController.resetUserAccess
+);
 
+export default router;

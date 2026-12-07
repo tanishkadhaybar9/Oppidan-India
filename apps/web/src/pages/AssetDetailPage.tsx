@@ -79,9 +79,9 @@ export const AssetDetailPage: React.FC = () => {
   const { user } = useAuth();
   const role = user?.role ?? "EMPLOYEE";
 
-  const canManage = ["OWNER", "HR"].includes(role);
-  const canAssign = ["OWNER", "HR", "MANAGER"].includes(role);
-  const canMaintenance = ["OWNER", "HR", "MANAGER", "SUPERVISOR"].includes(role);
+  const canManage = role === "OWNER";
+  const canAssign = ["OWNER", "SUPERVISOR"].includes(role);
+  const canMaintenance = ["OWNER", "SUPERVISOR"].includes(role);
 
   const [asset, setAsset] = useState<Asset | null>(null);
   const [loading, setLoading] = useState(true);

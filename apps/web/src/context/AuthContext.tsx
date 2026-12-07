@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
 import { authService } from "../services/authService";
-import type { SafeUser, LoginPayload, RegisterPayload } from "../types/auth";
+import type { SafeUser, LoginPayload, RegisterPayload, UserRole } from "../types/auth";
 
 interface AuthContextType {
   user: SafeUser | null;
@@ -10,6 +10,8 @@ interface AuthContextType {
   register: (payload: RegisterPayload) => Promise<void>;
   logout: () => Promise<void>;
   checkAuth: () => Promise<void>;
+  hasPermission: (permission: string) => boolean;
+  hasRole: (...roles: UserRole[]) => boolean;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -18,7 +20,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<SafeUser | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
-  // Check existing session on application initial load
   const checkAuth = useCallback(async () => {
     try {
       setIsLoading(true);
@@ -53,6 +54,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const hasPermission = useCallback(
+    (permission: string) => {
+      if (!user) return false;
+      return Array.isArray(user.permissions) && user.permissions.includes(permission);
+    },
+    [user]
+  );
+
+  const hasRole = useCallback(
+    (...roles: UserRole[]) => {
+      if (!user) return false;
+      return roles.includes(user.role);
+    },
+    [user]
+  );
+
   return (
     <AuthContext.Provider
       value={{
@@ -63,6 +80,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         register,
         logout,
         checkAuth,
+        hasPermission,
+        hasRole,
       }}
     >
       {children}

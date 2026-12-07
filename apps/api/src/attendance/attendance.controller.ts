@@ -88,7 +88,7 @@ export class AttendanceController {
       const companyId = req.user!.companyId;
       const query = listDailyAttendanceQuerySchema.parse(req.query);
 
-      const result = await AttendanceService.getDailyAttendance(companyId, query);
+      const result = await AttendanceService.getDailyAttendance(companyId, query, req.scopeContext!);
 
       res.status(200).json({
         success: true,
@@ -124,7 +124,11 @@ export class AttendanceController {
       const companyId = req.user!.companyId;
       const status = req.query.status as any;
 
-      const corrections = await AttendanceService.listCorrectionRequests(companyId, status);
+      const corrections = await AttendanceService.listCorrectionRequests(
+        companyId,
+        status,
+        req.scopeContext!
+      );
 
       res.status(200).json({
         success: true,
@@ -185,7 +189,7 @@ export class AttendanceController {
       const companyId = req.user!.companyId;
       const query = weeklyReportQuerySchema.parse(req.query);
 
-      const report = await AttendanceService.getWeeklyReport(companyId, query);
+      const report = await AttendanceService.getWeeklyReport(companyId, query, req.scopeContext!);
 
       res.status(200).json({
         success: true,

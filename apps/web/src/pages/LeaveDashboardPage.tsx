@@ -103,9 +103,9 @@ export function LeaveDashboardPage() {
   const selectedType = leaveTypes.find((t) => t.id === selectedTypeId);
 
   const isManagerOrHr =
-    user?.role === "HR" ||
+    user?.role === "HR_ADMIN" ||
     user?.role === "OWNER" ||
-    user?.role === "MANAGER" ||
+    user?.role === "DEPARTMENT_MANAGER" ||
     user?.role === "SUPERVISOR";
 
   return (

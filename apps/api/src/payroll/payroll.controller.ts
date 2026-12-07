@@ -7,6 +7,7 @@ import {
   previewPayrollQuerySchema,
   processPayrollSchema,
   updatePayrollStatusSchema,
+  updatePayrollDraftSchema,
   listSalaryStructuresQuerySchema,
   listPayrollsQuerySchema,
 } from "./payroll.validation.js";
@@ -287,6 +288,32 @@ export class PayrollController {
   }
 
   /**
+   * PATCH /api/payroll/:id/draft
+   */
+  static async updateDraft(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const companyId = req.user!.companyId;
+      const id = getParam(req.params.id);
+      const data = updatePayrollDraftSchema.parse(req.body);
+
+      const updated = await payrollService.updatePayrollDraft(
+        companyId,
+        id,
+        data,
+        req.user!.id
+      );
+
+      res.json({
+        success: true,
+        message: "Payroll draft updated successfully",
+        data: updated,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
    * PATCH /api/payroll/:id/status
    */
   static async updateStatus(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -296,7 +323,13 @@ export class PayrollController {
       const actorUserId = req.user!.id;
       const data = updatePayrollStatusSchema.parse(req.body);
 
-      const updated = await payrollService.updatePayrollStatus(companyId, id, data, actorUserId);
+      const updated = await payrollService.updatePayrollStatus(
+        companyId,
+        id,
+        data,
+        actorUserId,
+        req.user!.role
+      );
 
       res.json({
         success: true,

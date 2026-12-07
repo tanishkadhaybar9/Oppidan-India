@@ -1,5 +1,5 @@
-export type UserRole = "OWNER" | "HR" | "MANAGER" | "SUPERVISOR" | "EMPLOYEE";
-export type UserStatus = "ACTIVE" | "INACTIVE";
+import type { UserRole, UserStatus } from "./auth";
+export type { UserRole, UserStatus };
 
 export interface UserItem {
   id: string;

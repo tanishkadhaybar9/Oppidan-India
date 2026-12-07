@@ -33,7 +33,9 @@ const YEAR_OPTIONS = [currentYear - 2, currentYear - 1, currentYear, currentYear
 
 export function PayrollHistoryPage() {
   const { user } = useAuth();
-  const canManage = ["OWNER", "HR"].includes(user?.role || "");
+  const isOwner = user?.role === "OWNER";
+  const isHr = user?.role === "HR_ADMIN";
+  const canManage = isOwner || isHr;
 
   // Filters
   const [month, setMonth] = useState<string>("");
@@ -337,17 +339,25 @@ export function PayrollHistoryPage() {
 
                           {isOpen && (
                             <div
-                              className="absolute right-4 top-8 z-20 bg-white border border-[#eadbd2] rounded-xl shadow-lg p-1 text-left min-w-[120px]"
+                              className="absolute right-4 top-8 z-20 bg-white border border-[#eadbd2] rounded-xl shadow-lg p-1 text-left min-w-[140px]"
                             >
-                              {p.status === "PROCESSED" && (
+                              {isHr && p.status === "DRAFT" && (
+                                <button
+                                  onClick={() => handleStatusUpdate(p.id, "PROCESSED")}
+                                  className="w-full text-left px-3 py-1.5 text-[11px] rounded-lg hover:bg-blue-50 text-blue-700 font-medium"
+                                >
+                                  Submit for Review
+                                </button>
+                              )}
+                              {isOwner && (p.status === "DRAFT" || p.status === "PROCESSED") && (
                                 <button
                                   onClick={() => handleStatusUpdate(p.id, "APPROVED")}
                                   className="w-full text-left px-3 py-1.5 text-[11px] rounded-lg hover:bg-amber-50 text-amber-700 font-medium"
                                 >
-                                  Approve
+                                  Approve & Finalize
                                 </button>
                               )}
-                              {(p.status === "PROCESSED" || p.status === "APPROVED") && (
+                              {isOwner && (p.status === "PROCESSED" || p.status === "APPROVED") && (
                                 <button
                                   onClick={() => handleStatusUpdate(p.id, "PAID")}
                                   className="w-full text-left px-3 py-1.5 text-[11px] rounded-lg hover:bg-emerald-50 text-emerald-700 font-medium"
@@ -355,12 +365,12 @@ export function PayrollHistoryPage() {
                                   Mark Paid
                                 </button>
                               )}
-                              {p.status !== "PAID" && p.status !== "CANCELLED" && (
+                              {isHr && p.status === "DRAFT" && (
                                 <button
                                   onClick={() => handleStatusUpdate(p.id, "CANCELLED")}
                                   className="w-full text-left px-3 py-1.5 text-[11px] rounded-lg hover:bg-red-50 text-red-700 font-medium"
                                 >
-                                  Cancel
+                                  Cancel Draft
                                 </button>
                               )}
                             </div>
