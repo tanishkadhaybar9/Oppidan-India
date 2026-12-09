@@ -679,7 +679,7 @@ export class AttendanceService {
       module: "ATTENDANCE",
       recordId: correctionId,
       description: `${newStatus} attendance correction request ${correctionId}`,
-      details: { attendanceId: correction.attendanceId, reviewNotes: reviewNotes || null },
+      details: { attendanceId: result?.attendanceId ?? null, reviewNotes: reviewNotes || null },
     });
 
     return result!;

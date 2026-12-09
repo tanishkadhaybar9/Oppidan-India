@@ -386,7 +386,7 @@ export class PayrollService {
     const netSalary = Math.max(0, grossSalary - totalDeductions);
 
     // Run in transaction: deactivate previous active structure and create new
-    return prisma.$transaction(async (tx) => {
+    const createdStructure = await prisma.$transaction(async (tx) => {
       await tx.salaryStructure.updateMany({
         where: { companyId, employeeId: data.employeeId, status: UserStatus.ACTIVE },
         data: { status: UserStatus.INACTIVE },
@@ -443,9 +443,7 @@ export class PayrollService {
       description: `Created salary structure for employee ${employee.name} (${employee.employeeCode})`,
     });
 
-    return prisma.salaryStructure.findFirst({
-      where: { companyId, employeeId: data.employeeId, status: UserStatus.ACTIVE },
-    });
+    return createdStructure;
   }
 
   /**
@@ -967,7 +965,7 @@ export class PayrollService {
       if (requestingEmployeeId !== payroll.employeeId) {
         throw createError("Forbidden: You are only authorized to view your own payroll record.", 403);
       }
-      if (![PayrollStatus.APPROVED, PayrollStatus.PAID].includes(payroll.status)) {
+      if (payroll.status !== PayrollStatus.APPROVED && payroll.status !== PayrollStatus.PAID) {
         throw createError("Forbidden: Unfinalized payroll drafts are not visible until approved.", 403);
       }
     }

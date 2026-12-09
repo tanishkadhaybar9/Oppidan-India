@@ -665,7 +665,8 @@ export async function cancelLeaveRequest(
   // Only the employee (own request) or HR_ADMIN/OWNER can cancel
   if (
     req.employeeId !== requestingEmployeeId &&
-    ![UserRole.HR_ADMIN, UserRole.OWNER].includes(actorRole as UserRole)
+    actorRole !== UserRole.HR_ADMIN &&
+    actorRole !== UserRole.OWNER
   ) {
     throw { status: 403, message: "You are not allowed to cancel this leave request" };
   }
