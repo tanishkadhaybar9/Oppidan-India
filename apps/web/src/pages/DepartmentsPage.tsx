@@ -128,6 +128,17 @@ export const DepartmentsPage: React.FC = () => {
     }
   };
 
+  const handleToggleStatus = async (dept: Department) => {
+    const nextStatus = dept.status === "ACTIVE" ? "INACTIVE" : "ACTIVE";
+    try {
+      await updateDepartment(dept.id, { status: nextStatus });
+      await fetchDepartments();
+    } catch (err: unknown) {
+      const e = err as { message?: string };
+      setError(e.message || `Failed to mark department ${nextStatus}.`);
+    }
+  };
+
   const viewDetails = async (dept: Department) => {
     setDetailsModalOpen(true);
     setDetailsLoading(true);
@@ -299,13 +310,25 @@ export const DepartmentsPage: React.FC = () => {
                   </button>
 
                   {canManage && (
-                    <button
-                      onClick={() => openEditModal(dept)}
-                      className="inline-flex items-center gap-1 text-xs text-[#77716e] hover:text-[#252525] bg-[#fff7f2] hover:bg-[#fff0e8] px-2.5 py-1 rounded-lg border border-[#eadbd2] transition-colors cursor-pointer"
-                    >
-                      <Edit2 className="w-3 h-3" />
-                      <span>Edit</span>
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        onClick={() => void handleToggleStatus(dept)}
+                        className={`inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-lg border transition-colors cursor-pointer ${
+                          dept.status === "ACTIVE"
+                            ? "text-amber-700 bg-amber-50 border-amber-200 hover:bg-amber-100"
+                            : "text-emerald-700 bg-emerald-50 border-emerald-200 hover:bg-emerald-100"
+                        }`}
+                      >
+                        {dept.status === "ACTIVE" ? "Deactivate" : "Activate"}
+                      </button>
+                      <button
+                        onClick={() => openEditModal(dept)}
+                        className="inline-flex items-center gap-1 text-xs text-[#77716e] hover:text-[#252525] bg-[#fff7f2] hover:bg-[#fff0e8] px-2.5 py-1 rounded-lg border border-[#eadbd2] transition-colors cursor-pointer"
+                      >
+                        <Edit2 className="w-3 h-3" />
+                        <span>Edit</span>
+                      </button>
+                    </div>
                   )}
                 </div>
               </div>

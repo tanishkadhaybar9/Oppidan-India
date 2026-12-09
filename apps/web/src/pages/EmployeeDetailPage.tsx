@@ -3,6 +3,8 @@ import { useNavigate, useParams, Link } from "react-router-dom";
 import {
   Edit2,
   UserX,
+  UserCheck,
+  Trash2,
   History,
   Building2,
   Briefcase,
@@ -23,6 +25,8 @@ import {
   getEmployee,
   getEmployeeHistory,
   deactivateEmployee,
+  activateEmployee,
+  deleteEmployee,
   provisionEmployeeAccount,
 } from "../services/employeeService";
 import { formatRoleLabel } from "../utils/roleLabels";
@@ -66,6 +70,10 @@ export const EmployeeDetailPage: React.FC = () => {
   const [deactivateReason, setDeactivateReason] = useState("");
   const [deactivating, setDeactivating] = useState(false);
   const [deactivateError, setDeactivateError] = useState<string | null>(null);
+  const [activating, setActivating] = useState(false);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   // Provision login account state
   const [provisionRole, setProvisionRole] = useState<UserRole>("EMPLOYEE");
@@ -125,6 +133,36 @@ export const EmployeeDetailPage: React.FC = () => {
       setDeactivateError(e.message ?? "Failed to deactivate employee.");
     } finally {
       setDeactivating(false);
+    }
+  };
+
+  const handleActivate = async () => {
+    if (!id) return;
+    setActivating(true);
+    setError(null);
+    try {
+      const res = await activateEmployee(id);
+      if (res.data?.employee) setEmployee(res.data.employee);
+    } catch (err: unknown) {
+      const e = err as { message?: string };
+      setError(e.message ?? "Failed to activate employee.");
+    } finally {
+      setActivating(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!id) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await deleteEmployee(id);
+      navigate("/employees", { replace: true });
+    } catch (err: unknown) {
+      const e = err as { message?: string };
+      setDeleteError(e.message ?? "Failed to delete employee.");
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -202,8 +240,8 @@ export const EmployeeDetailPage: React.FC = () => {
           </span>
         }
         actions={
-          canManage && employee.status !== "INACTIVE" ? (
-            <div className="flex items-center gap-2">
+          canManage ? (
+            <div className="flex items-center gap-2 flex-wrap">
               <Link
                 to={`/employees/${id}/edit`}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#252525] border border-[#eadbd2] rounded-lg hover:bg-[#fff0e8] hover:text-[#f47b5b] hover:border-[#f47b5b]/50 transition-all"
@@ -211,12 +249,33 @@ export const EmployeeDetailPage: React.FC = () => {
                 <Edit2 className="w-3.5 h-3.5" />
                 Edit
               </Link>
+              {employee.status === "INACTIVE" ? (
+                <button
+                  onClick={() => void handleActivate()}
+                  disabled={activating}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 disabled:opacity-60 transition-all cursor-pointer"
+                >
+                  {activating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UserCheck className="w-3.5 h-3.5" />}
+                  {activating ? "Activating…" : "Activate"}
+                </button>
+              ) : (
+                <button
+                  onClick={() => setShowDeactivateModal(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 transition-all cursor-pointer"
+                >
+                  <UserX className="w-3.5 h-3.5" />
+                  Deactivate
+                </button>
+              )}
               <button
-                onClick={() => setShowDeactivateModal(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-600 border border-red-200 rounded-lg hover:bg-red-50 transition-all"
+                onClick={() => {
+                  setDeleteError(null);
+                  setShowDeleteModal(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-600 border border-red-200 rounded-lg hover:bg-red-50 transition-all cursor-pointer"
               >
-                <UserX className="w-3.5 h-3.5" />
-                Deactivate
+                <Trash2 className="w-3.5 h-3.5" />
+                Delete
               </button>
             </div>
           ) : undefined
@@ -491,6 +550,48 @@ export const EmployeeDetailPage: React.FC = () => {
               >
                 {deactivating ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserX className="w-4 h-4" />}
                 {deactivating ? "Deactivating…" : "Confirm Deactivate"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {showDeleteModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4">
+          <div className="bg-white border border-[#eadbd2] rounded-2xl shadow-xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-red-50 flex items-center justify-center flex-shrink-0">
+                <Trash2 className="w-5 h-5 text-red-500" />
+              </div>
+              <div>
+                <h3 className="font-bold text-base text-[#252525]">Delete Employee Record</h3>
+                <p className="text-xs text-[#77716e]">
+                  Permanently remove <span className="font-semibold text-[#252525]">{employee.name}</span> ({employee.employeeCode})? This frees their email and employee code so you can add them again fresh.
+                </p>
+              </div>
+            </div>
+
+            {deleteError && <p className="text-xs text-red-500">{deleteError}</p>}
+
+            <div className="flex items-center justify-end gap-3">
+              <button
+                onClick={() => {
+                  setShowDeleteModal(false);
+                  setDeleteError(null);
+                }}
+                className="px-4 py-2 text-sm font-medium text-[#77716e] border border-[#eadbd2] rounded-xl hover:bg-[#fff0e8] transition-all"
+              >
+                Cancel
+              </button>
+              <button
+                id="confirm-delete-btn"
+                onClick={() => void handleDelete()}
+                disabled={deleting}
+                className="inline-flex items-center gap-2 px-5 py-2 text-sm font-semibold text-white bg-red-600 rounded-xl hover:bg-red-700 disabled:opacity-60 disabled:cursor-not-allowed transition-all cursor-pointer"
+              >
+                {deleting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+                {deleting ? "Deleting…" : "Confirm Delete"}
               </button>
             </div>
           </div>

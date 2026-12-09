@@ -733,6 +733,26 @@ export class EmployeeService {
           },
         },
       },
+      include: {
+        department: { select: { id: true, name: true } },
+        designation: { select: { id: true, name: true } },
+        supervisor: { select: { id: true, name: true, employeeCode: true } },
+        subordinates: { select: { id: true, name: true, employeeCode: true } },
+        user: { select: { id: true, email: true, role: true, status: true } },
+        history: {
+          orderBy: { effectiveDate: "desc" },
+          take: 20,
+          select: {
+            id: true,
+            eventType: true,
+            previousValue: true,
+            newValue: true,
+            effectiveDate: true,
+            reason: true,
+            changedBy: { select: { id: true, name: true } },
+          },
+        },
+      },
     });
 
     await logAudit({
@@ -749,6 +769,143 @@ export class EmployeeService {
     });
 
     return updated;
+  }
+
+  /**
+   * Reactivate an inactive employee and preserve audit history.
+   */
+  static async activateEmployee(
+    companyId: string,
+    employeeId: string,
+    actor: { id: string; name: string; email: string; role: string }
+  ) {
+    const current = await prisma.employee.findFirst({
+      where: { id: employeeId, companyId },
+    });
+
+    if (!current) {
+      throw httpError("Employee not found.", 404, "NOT_FOUND");
+    }
+
+    if (current.status === EmploymentStatus.ACTIVE) {
+      throw httpError("Employee is already active.", 409, "CONFLICT");
+    }
+
+    const updated = await prisma.employee.update({
+      where: { id: employeeId },
+      data: {
+        status: EmploymentStatus.ACTIVE,
+        deactivatedAt: null,
+        history: {
+          create: {
+            companyId,
+            eventType: "STATUS_CHANGE",
+            previousValue: current.status,
+            newValue: EmploymentStatus.ACTIVE,
+            reason: "Reactivated employee record",
+            changedById: actor.id,
+          },
+        },
+      },
+      include: {
+        department: { select: { id: true, name: true } },
+        designation: { select: { id: true, name: true } },
+        supervisor: { select: { id: true, name: true, employeeCode: true } },
+        subordinates: { select: { id: true, name: true, employeeCode: true } },
+        user: { select: { id: true, email: true, role: true, status: true } },
+        history: {
+          orderBy: { effectiveDate: "desc" },
+          take: 20,
+          select: {
+            id: true,
+            eventType: true,
+            previousValue: true,
+            newValue: true,
+            effectiveDate: true,
+            reason: true,
+            changedBy: { select: { id: true, name: true } },
+          },
+        },
+      },
+    });
+
+    await logAudit({
+      companyId,
+      userId: actor.id,
+      userName: actor.name,
+      userEmail: actor.email,
+      userRole: actor.role,
+      action: "ACTIVATE",
+      module: "EMPLOYEE",
+      recordId: updated.id,
+      description: `Activated employee "${updated.name}" (${updated.employeeCode})`,
+    });
+
+    return updated;
+  }
+
+  /**
+   * Permanently delete an employee record (and non-OWNER linked login if any)
+   * within the authenticated company. Protected against self-deletion and Owner removal.
+   */
+  static async deleteEmployee(
+    companyId: string,
+    employeeId: string,
+    actor: { id: string; name: string; email: string; role: string }
+  ) {
+    const current = await prisma.employee.findFirst({
+      where: { id: employeeId, companyId },
+      include: {
+        user: { select: { id: true, role: true, email: true } },
+      },
+    });
+
+    if (!current) {
+      throw httpError("Employee not found.", 404, "NOT_FOUND");
+    }
+
+    if (current.userId && current.userId === actor.id) {
+      throw httpError("You cannot delete your own employee profile.", 400);
+    }
+
+    if (current.user?.role === UserRole.OWNER) {
+      throw httpError("Forbidden: Cannot delete the company Owner's employee profile.", 403, "FORBIDDEN");
+    }
+
+    if (actor.role === UserRole.HR_ADMIN && current.user?.role === UserRole.HR_ADMIN) {
+      throw httpError("Forbidden: HR Admin cannot delete another HR Admin account.", 403, "FORBIDDEN");
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.employee.delete({
+        where: { id: employeeId },
+      });
+
+      if (current.userId) {
+        await tx.user.deleteMany({
+          where: { id: current.userId, companyId },
+        });
+      }
+    });
+
+    await logAudit({
+      companyId,
+      userId: actor.id,
+      userName: actor.name,
+      userEmail: actor.email,
+      userRole: actor.role,
+      action: "DELETE",
+      module: "EMPLOYEE",
+      recordId: employeeId,
+      description: `Deleted employee "${current.name}" (${current.employeeCode})`,
+      details: {
+        employeeCode: current.employeeCode,
+        email: current.email,
+        deletedLinkedUserId: current.userId || null,
+      },
+    });
+
+    return { id: employeeId };
   }
 
   /**

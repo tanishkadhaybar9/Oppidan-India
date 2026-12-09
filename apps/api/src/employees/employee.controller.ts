@@ -174,6 +174,48 @@ export class EmployeeController {
     }
   }
 
+  static async activate(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const companyId = req.user!.companyId;
+      const employeeId = paramStr(req.params.id);
+
+      const employee = await EmployeeService.activateEmployee(
+        companyId,
+        employeeId,
+        req.user!
+      );
+
+      res.status(200).json({
+        success: true,
+        message: "Employee activated successfully",
+        data: { employee },
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async remove(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const companyId = req.user!.companyId;
+      const employeeId = paramStr(req.params.id);
+
+      const result = await EmployeeService.deleteEmployee(
+        companyId,
+        employeeId,
+        req.user!
+      );
+
+      res.status(200).json({
+        success: true,
+        message: "Employee deleted successfully",
+        data: result,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   static async getHistory(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const companyId = req.user!.companyId;

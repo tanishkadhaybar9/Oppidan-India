@@ -167,4 +167,32 @@ export class ShiftService {
       data: { status: UserStatus.INACTIVE },
     });
   }
+
+  /**
+   * Reactivate an inactive shift.
+   */
+  static async activateShift(companyId: string, shiftId: string) {
+    const current = await prisma.shift.findFirst({
+      where: { id: shiftId, companyId },
+    });
+
+    if (!current) {
+      const err = new Error("Shift not found.");
+      (err as unknown as { statusCode: number; code: string }).statusCode = 404;
+      (err as NodeJS.ErrnoException).code = "NOT_FOUND";
+      throw err;
+    }
+
+    if (current.status === UserStatus.ACTIVE) {
+      const err = new Error("Shift is already active.");
+      (err as unknown as { statusCode: number; code: string }).statusCode = 409;
+      (err as NodeJS.ErrnoException).code = "CONFLICT";
+      throw err;
+    }
+
+    return prisma.shift.update({
+      where: { id: shiftId },
+      data: { status: UserStatus.ACTIVE },
+    });
+  }
 }

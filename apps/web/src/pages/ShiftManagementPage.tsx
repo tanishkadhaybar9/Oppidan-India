@@ -9,6 +9,7 @@ import {
   Sun,
   X,
   Users,
+  CheckCircle,
 } from "lucide-react";
 import { PageContainer, PageHeader } from "../components/common";
 import {
@@ -16,6 +17,7 @@ import {
   createShift,
   updateShift,
   deactivateShift,
+  activateShift,
   listShiftAssignments,
   createShiftAssignment,
 } from "../services/attendanceService";
@@ -172,6 +174,16 @@ export function ShiftManagementPage() {
       await loadShifts();
     } catch (err: any) {
       setError(err?.message || "Failed to deactivate shift");
+    }
+  };
+
+  const handleActivate = async (id: string) => {
+    try {
+      await activateShift(id);
+      setSuccess("Shift activated successfully.");
+      await loadShifts();
+    } catch (err: any) {
+      setError(err?.message || "Failed to activate shift");
     }
   };
 
@@ -351,13 +363,23 @@ export function ShiftManagementPage() {
                       >
                         <Edit2 className="w-3.5 h-3.5" />
                       </button>
-                      {shift.status === "ACTIVE" && (
+                      {shift.status === "ACTIVE" ? (
                         <button
                           onClick={() => handleDeactivate(shift.id)}
-                          className="p-1.5 text-[#77716e] hover:text-rose-600 transition-colors"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 text-[11px] font-semibold transition-colors cursor-pointer"
                           title="Deactivate Shift"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="w-3 h-3" />
+                          <span>Deactivate</span>
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => handleActivate(shift.id)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 text-[11px] font-semibold transition-colors cursor-pointer"
+                          title="Activate Shift"
+                        >
+                          <CheckCircle className="w-3 h-3" />
+                          <span>Activate</span>
                         </button>
                       )}
                     </div>

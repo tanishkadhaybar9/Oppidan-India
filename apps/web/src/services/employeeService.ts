@@ -81,6 +81,22 @@ export async function deactivateEmployee(
   });
 }
 
+export async function activateEmployee(
+  id: string
+): Promise<ApiResponse<{ employee: EmployeeDetail }>> {
+  return apiClient<{ employee: EmployeeDetail }>(`/api/employees/${id}/activate`, {
+    method: "PATCH",
+  });
+}
+
+export async function deleteEmployee(
+  id: string
+): Promise<ApiResponse<{ id: string }>> {
+  return apiClient<{ id: string }>(`/api/employees/${id}`, {
+    method: "DELETE",
+  });
+}
+
 export async function getEmployeeHistory(
   id: string
 ): Promise<ApiResponse<{ history: HistoryEntry[] }>> {

@@ -13,5 +13,6 @@ router.get("/:id", requirePermission(Permission.SHIFT_READ), ShiftController.get
 router.post("/", requirePermission(Permission.SHIFT_CREATE), ShiftController.create);
 router.patch("/:id", requirePermission(Permission.SHIFT_UPDATE), ShiftController.update);
 router.patch("/:id/deactivate", requirePermission(Permission.SHIFT_DEACTIVATE), ShiftController.deactivate);
+router.patch("/:id/activate", requirePermission(Permission.SHIFT_DEACTIVATE), ShiftController.activate);
 
 export default router;

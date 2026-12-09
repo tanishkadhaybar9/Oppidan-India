@@ -42,6 +42,12 @@ export async function deactivateShift(id: string): Promise<ApiResponse<{ shift: 
   });
 }
 
+export async function activateShift(id: string): Promise<ApiResponse<{ shift: Shift }>> {
+  return apiClient<{ shift: Shift }>(`/api/shifts/${id}/activate`, {
+    method: "PATCH",
+  });
+}
+
 // ── Shift Assignments ─────────────────────────────────────────────────────────
 
 export async function listShiftAssignments(

@@ -43,5 +43,15 @@ router.patch(
   requirePermission(Permission.EMPLOYEE_DEACTIVATE),
   EmployeeController.deactivate
 );
+router.patch(
+  "/:id/activate",
+  requirePermission(Permission.EMPLOYEE_DEACTIVATE),
+  EmployeeController.activate
+);
+router.delete(
+  "/:id",
+  requirePermission(Permission.EMPLOYEE_DEACTIVATE),
+  EmployeeController.remove
+);
 
 export default router;

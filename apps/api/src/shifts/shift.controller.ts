@@ -88,4 +88,21 @@ export class ShiftController {
       next(error);
     }
   }
+
+  static async activate(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const companyId = req.user!.companyId;
+      const shiftId = req.params.id as string;
+
+      const shift = await ShiftService.activateShift(companyId, shiftId);
+
+      res.status(200).json({
+        success: true,
+        message: "Shift activated successfully",
+        data: { shift },
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
 }

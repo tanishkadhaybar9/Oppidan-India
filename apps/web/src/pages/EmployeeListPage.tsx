@@ -9,9 +9,16 @@ import {
   Building2,
   Briefcase,
   UserCheck,
+  Trash2,
 } from "lucide-react";
 import { useAuth } from "../hooks/useAuth";
-import { listEmployees, listDepartments } from "../services/employeeService";
+import {
+  listEmployees,
+  listDepartments,
+  activateEmployee,
+  deactivateEmployee,
+  deleteEmployee,
+} from "../services/employeeService";
 import type { EmployeeSummary, Department } from "../types/employee";
 import {
   PageContainer,
@@ -50,6 +57,7 @@ export const EmployeeListPage: React.FC = () => {
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
+  const [actionBusyId, setActionBusyId] = useState<string | null>(null);
 
   // Load departments once on mount
   useEffect(() => {
@@ -86,6 +94,41 @@ export const EmployeeListPage: React.FC = () => {
       setLoading(false);
     }
   }, [search, statusFilter, deptFilter, page]);
+
+  const handleToggleStatus = async (emp: EmployeeSummary) => {
+    setActionBusyId(emp.id);
+    setError(null);
+    try {
+      if (emp.status === "INACTIVE") {
+        await activateEmployee(emp.id);
+      } else {
+        await deactivateEmployee(emp.id, "Toggled status from directory");
+      }
+      await fetchData();
+    } catch (err: unknown) {
+      const e = err as { message?: string };
+      setError(e.message || "Failed to update employee status.");
+    } finally {
+      setActionBusyId(null);
+    }
+  };
+
+  const handleDeleteEmployee = async (emp: EmployeeSummary) => {
+    if (!window.confirm(`Permanently delete ${emp.name} (${emp.employeeCode})? This cannot be undone.`)) {
+      return;
+    }
+    setActionBusyId(emp.id);
+    setError(null);
+    try {
+      await deleteEmployee(emp.id);
+      await fetchData();
+    } catch (err: unknown) {
+      const e = err as { message?: string };
+      setError(e.message || "Failed to delete employee.");
+    } finally {
+      setActionBusyId(null);
+    }
+  };
 
   useEffect(() => {
     void fetchData();
@@ -307,12 +350,50 @@ export const EmployeeListPage: React.FC = () => {
                       })}
                     </td>
                     <td className="px-5 py-4 text-right">
-                      <Link
-                        to={`/employees/${emp.id}`}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[#f47b5b] bg-[#fff0e8] border border-[#eadbd2] rounded-xl hover:bg-[#f47b5b] hover:text-white transition-all shadow-2xs"
-                      >
-                        View
-                      </Link>
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        {canCreate && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={actionBusyId === emp.id}
+                              onClick={() => void handleToggleStatus(emp)}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-xl border transition-all cursor-pointer disabled:opacity-50 ${
+                                emp.status === "INACTIVE"
+                                  ? "text-emerald-700 bg-emerald-50 border-emerald-200 hover:bg-emerald-100"
+                                  : "text-amber-700 bg-amber-50 border-amber-200 hover:bg-amber-100"
+                              }`}
+                              title={emp.status === "INACTIVE" ? "Activate Employee" : "Deactivate Employee"}
+                            >
+                              {emp.status === "INACTIVE" ? (
+                                <>
+                                  <UserCheck className="w-3.5 h-3.5" />
+                                  <span>Activate</span>
+                                </>
+                              ) : (
+                                <>
+                                  <UserX className="w-3.5 h-3.5" />
+                                  <span>Deactivate</span>
+                                </>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={actionBusyId === emp.id}
+                              onClick={() => void handleDeleteEmployee(emp)}
+                              className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-semibold text-red-600 bg-red-50 border border-red-200 rounded-xl hover:bg-red-100 transition-all cursor-pointer disabled:opacity-50"
+                              title="Delete Employee"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
+                        <Link
+                          to={`/employees/${emp.id}`}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[#f47b5b] bg-[#fff0e8] border border-[#eadbd2] rounded-xl hover:bg-[#f47b5b] hover:text-white transition-all shadow-2xs"
+                        >
+                          View
+                        </Link>
+                      </div>
                     </td>
                   </tr>
                 ))}
