@@ -101,18 +101,35 @@ async function main() {
     console.log("  ERMS RBAC, AUTH & MULTI-TENANT SECURITY TEST SUITE    ");
     console.log("========================================================\n");
 
-    // ─── 1. Unauthenticated & Public Self-Registration Checks ────────────────
+    // ─── 1. Unauthenticated & Workspace Registration Tampering Checks ────────
     const unauthRes = await req("GET", "/api/employees");
     assert(unauthRes.status === 401, "Unauthenticated request returns 401");
 
-    const pubRegRes = await req("POST", "/api/auth/register", undefined, {
+    const tamperedRegRes = await req("POST", "/api/auth/register", undefined, {
       name: "Attacker",
-      companyName: "Evil Corp",
+      companyName: `TamperCorp-${Date.now()}`,
       email: `attacker.${Date.now()}@evil.demo`,
       password: "Password@123",
       confirmPassword: "Password@123",
+      role: "OWNER",
+      companyId: "00000000-0000-0000-0000-000000000001",
     });
-    assert(pubRegRes.status === 403, "Public self-registration granting privileged role is blocked (403)");
+    assert(
+      tamperedRegRes.status === 403,
+      "Workspace registration blocks client-supplied role/companyId manipulation (403)"
+    );
+
+    const existingCompanyReg = await req("POST", "/api/auth/register", undefined, {
+      name: "Rogue Co-Owner",
+      companyName: "Pioneer Precision Works Pvt. Ltd.",
+      email: `rogue.${Date.now()}@pioneerworks.demo`,
+      password: "Password@123",
+      confirmPassword: "Password@123",
+    });
+    assert(
+      existingCompanyReg.status === 409,
+      "Blocks adding additional initial owners/users to existing demo company via /register (409)"
+    );
 
     // ─── 2. Login All 5 Fixed Demo Users ─────────────────────────────────────
     const owner = await loginAs("jayesh.chaudhari@pioneerworks.demo");
@@ -237,6 +254,52 @@ async function main() {
       hrCrossCompany.status === 403 || hrCrossCompany.status === 404,
       "HR_ADMIN cannot access Company B records"
     );
+
+    // HR can onboard employee + operational EMPLOYEE login account, but cannot create OWNER or HR_ADMIN
+    const hrCreateOwnerRes = await req("POST", "/api/users", hr.token, {
+      name: "Unauthorized Owner",
+      email: `unauth.owner.${Date.now()}@pioneerworks.demo`,
+      password: "StrongPass@2026",
+      role: "OWNER",
+    });
+    assert(hrCreateOwnerRes.status === 403, "HR_ADMIN cannot provision OWNER user accounts (403)");
+
+    const hrCreateSecondHrRes = await req("POST", "/api/users", hr.token, {
+      name: "Unauthorized HR",
+      email: `unauth.hr.${Date.now()}@pioneerworks.demo`,
+      password: "StrongPass@2026",
+      role: "HR_ADMIN",
+    });
+    assert(hrCreateSecondHrRes.status === 403, "HR_ADMIN cannot provision HR_ADMIN user accounts (403)");
+
+    const onboardEmail = `onboarded.emp.${Date.now()}@pioneerworks.demo`;
+    const hrOnboardRes = await req("POST", "/api/employees", hr.token, {
+      name: "Onboarded Machinist",
+      email: onboardEmail,
+      employeeCode: `PPW-TEST-${Date.now()}`,
+      departmentId: prodDept.id,
+      createUserAccount: true,
+      accountRole: "EMPLOYEE",
+      initialPassword: "OnboardPass@2026",
+    });
+    assert(
+      hrOnboardRes.status === 201 && Boolean(hrOnboardRes.data?.data?.employee?.userId),
+      "HR_ADMIN can onboard employee with linked operational EMPLOYEE login account (201)"
+    );
+    if (hrOnboardRes.data?.data?.employee?.id) {
+      const dupProvision = await req(
+        "POST",
+        `/api/employees/${hrOnboardRes.data.data.employee.id}/provision-account`,
+        hr.token,
+        { role: "EMPLOYEE", initialPassword: "AnotherPass@2026" }
+      );
+      assert(
+        dupProvision.status === 409,
+        "Prevents provisioning multiple unrelated login accounts for one employee (409)"
+      );
+      await prisma.employee.delete({ where: { id: hrOnboardRes.data.data.employee.id } });
+    }
+    await prisma.user.deleteMany({ where: { email: onboardEmail } });
 
     // HR creates draft payroll vs cannot finalize payroll
     const draftPayroll = await prisma.payroll.create({

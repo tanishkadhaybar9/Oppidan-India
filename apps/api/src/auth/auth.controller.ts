@@ -1,6 +1,7 @@
 import type { Request, Response, NextFunction } from "express";
 import { AuthService } from "./auth.service.js";
 import {
+  registerSchema,
   loginSchema,
   forgotPasswordSchema,
   resetPasswordSchema,
@@ -35,15 +36,44 @@ function getClientMeta(req: Request) {
 
 export class AuthController {
   /**
-   * Public self-registration is strictly disabled so no unauthenticated user
-   * can self-assign OWNER or any privileged role.
+   * Register a brand-new company workspace and assign the first user as OWNER.
+   * Rejects any client-supplied role, companyId, or status manipulation.
    */
-  static async register(_req: Request, res: Response): Promise<void> {
-    res.status(403).json({
-      success: false,
-      message:
-        "Public self-registration is disabled. Accounts must be provisioned by your company Owner.",
-    });
+  static async register(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const body = (req.body || {}) as Record<string, unknown>;
+      if (
+        body.role !== undefined ||
+        body.companyId !== undefined ||
+        body.status !== undefined
+      ) {
+        res.status(403).json({
+          success: false,
+          message:
+            "Forbidden: Role, status, and companyId cannot be supplied during workspace registration.",
+        });
+        return;
+      }
+
+      const validatedData = registerSchema.parse(req.body);
+      const result = await AuthService.register(validatedData, getClientMeta(req));
+
+      res.cookie(REFRESH_COOKIE_NAME, result.refreshToken, getCookieOptions());
+      const csrfToken = generateCsrfToken();
+      res.cookie(CSRF_COOKIE_NAME, csrfToken, getCsrfCookieOptions());
+
+      res.status(201).json({
+        success: true,
+        message: "Workspace registered successfully",
+        data: {
+          user: result.user,
+          accessToken: result.accessToken,
+          csrfToken,
+        },
+      });
+    } catch (error) {
+      next(error);
+    }
   }
 
   /**

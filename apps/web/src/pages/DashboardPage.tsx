@@ -24,6 +24,7 @@ import {
   Briefcase,
 } from "lucide-react";
 import { PageContainer } from "../components/common";
+import { formatRoleLabel } from "../utils/roleLabels";
 import {
   getTodayAttendance,
   clockIn,
@@ -283,7 +284,7 @@ export const DashboardPage: React.FC = () => {
 
           <div className="flex flex-col items-start sm:items-end gap-1.5 self-start sm:self-auto bg-white/80 p-3 rounded-2xl border border-[#eadbd2]">
             <span className="text-[11px] text-[#77716e] uppercase tracking-wider font-semibold">
-              {role} Dashboard
+              {formatRoleLabel(role)}
             </span>
             <span className="text-xl font-bold text-[#252525] font-mono">
               {currentTime.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
@@ -755,7 +756,7 @@ export const DashboardPage: React.FC = () => {
           {/* Role-Specific Quick Shortcuts */}
           <div className="bg-white border border-[#eadbd2] rounded-[24px] p-5 shadow-xs">
             <h3 className="text-xs font-bold text-[#77716e] uppercase tracking-wider mb-3">
-              {role} Quick Actions
+              {formatRoleLabel(role)} Quick Actions
             </h3>
             <div className="grid grid-cols-2 gap-2 text-xs">
               {isOwner && (

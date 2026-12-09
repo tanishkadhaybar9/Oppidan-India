@@ -14,9 +14,19 @@ import {
   ChevronUp,
   AlertTriangle,
   Loader2,
+  KeyRound,
+  Shield,
+  CheckCircle2,
 } from "lucide-react";
 import { useAuth } from "../hooks/useAuth";
-import { getEmployee, getEmployeeHistory, deactivateEmployee } from "../services/employeeService";
+import {
+  getEmployee,
+  getEmployeeHistory,
+  deactivateEmployee,
+  provisionEmployeeAccount,
+} from "../services/employeeService";
+import { formatRoleLabel } from "../utils/roleLabels";
+import type { UserRole } from "../types/auth";
 import type { EmployeeDetail, HistoryEntry } from "../types/employee";
 import { PageContainer, PageHeader, ErrorState } from "../components/common";
 
@@ -56,6 +66,13 @@ export const EmployeeDetailPage: React.FC = () => {
   const [deactivateReason, setDeactivateReason] = useState("");
   const [deactivating, setDeactivating] = useState(false);
   const [deactivateError, setDeactivateError] = useState<string | null>(null);
+
+  // Provision login account state
+  const [provisionRole, setProvisionRole] = useState<UserRole>("EMPLOYEE");
+  const [provisionPassword, setProvisionPassword] = useState("");
+  const [provisioning, setProvisioning] = useState(false);
+  const [provisionError, setProvisionError] = useState<string | null>(null);
+  const [provisionSuccess, setProvisionSuccess] = useState<string | null>(null);
 
   useEffect(() => {
     if (!id) return;
@@ -111,6 +128,32 @@ export const EmployeeDetailPage: React.FC = () => {
     }
   };
 
+  const handleProvisionAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!id) return;
+    setProvisionError(null);
+    setProvisionSuccess(null);
+    if (!provisionPassword || provisionPassword.length < 8) {
+      setProvisionError("Initial password must be at least 8 characters with uppercase, lowercase, number & symbol.");
+      return;
+    }
+    setProvisioning(true);
+    try {
+      const res = await provisionEmployeeAccount(id, {
+        role: provisionRole,
+        initialPassword: provisionPassword,
+      });
+      if (res.data?.employee) setEmployee(res.data.employee);
+      setProvisionPassword("");
+      setProvisionSuccess("Login account provisioned and linked successfully.");
+    } catch (err: unknown) {
+      const eObj = err as { message?: string };
+      setProvisionError(eObj?.message || "Failed to provision login account.");
+    } finally {
+      setProvisioning(false);
+    }
+  };
+
   if (loading) {
     return (
       <PageContainer>
@@ -133,6 +176,10 @@ export const EmployeeDetailPage: React.FC = () => {
   }
 
   const canManage = user && CAN_MANAGE.includes(user.role);
+  const allowedProvisionRoles: UserRole[] =
+    user?.role === "OWNER"
+      ? ["EMPLOYEE", "SUPERVISOR", "DEPARTMENT_MANAGER", "HR_ADMIN"]
+      : ["EMPLOYEE", "SUPERVISOR", "DEPARTMENT_MANAGER"];
 
   return (
     <PageContainer maxWidth="max-w-5xl">
@@ -241,6 +288,71 @@ export const EmployeeDetailPage: React.FC = () => {
             </div>
           </div>
         </div>
+
+        {/* Linked Login Account Status & Provisioning (Owner / HR_ADMIN only) */}
+        {canManage && (
+          <div className="bg-white border border-[#eadbd2] rounded-2xl p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-[#77716e] flex items-center gap-1.5">
+                <KeyRound className="w-3.5 h-3.5 text-[#f47b5b]" />
+                <span>Workspace Login Account</span>
+              </h2>
+              {employee.user ? (
+                <span className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Linked ({formatRoleLabel(employee.user.role)} · {employee.user.status})
+                </span>
+              ) : (
+                <span className="text-xs text-[#77716e]">Not provisioned</span>
+              )}
+            </div>
+
+            {provisionSuccess && (
+              <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs">
+                {provisionSuccess}
+              </div>
+            )}
+
+            {!employee.user && !employee.userId && employee.status === "ACTIVE" && (
+              <form onSubmit={handleProvisionAccount} className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                {provisionError && (
+                  <div className="sm:col-span-3 p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+                    {provisionError}
+                  </div>
+                )}
+                <div className="relative">
+                  <Shield className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[#77716e] pointer-events-none" />
+                  <select
+                    value={provisionRole}
+                    onChange={(e) => setProvisionRole(e.target.value as UserRole)}
+                    className="w-full pl-8 pr-3 py-2 text-xs border border-[#eadbd2] rounded-xl bg-white focus:outline-none focus:border-[#f47b5b]"
+                  >
+                    {allowedProvisionRoles.map((r) => (
+                      <option key={r} value={r}>
+                        {formatRoleLabel(r)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <input
+                  type="password"
+                  value={provisionPassword}
+                  onChange={(e) => setProvisionPassword(e.target.value)}
+                  placeholder="Initial strong password"
+                  className="w-full px-3 py-2 text-xs border border-[#eadbd2] rounded-xl focus:outline-none focus:border-[#f47b5b]"
+                />
+                <button
+                  type="submit"
+                  disabled={provisioning}
+                  className="px-4 py-2 rounded-xl bg-[#f47b5b] text-white text-xs font-semibold hover:bg-[#e96849] transition-colors flex items-center justify-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                >
+                  {provisioning ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <KeyRound className="w-3.5 h-3.5" />}
+                  <span>Provision Login Account</span>
+                </button>
+              </form>
+            )}
+          </div>
+        )}
 
         {/* Subordinates */}
         {employee.subordinates && employee.subordinates.length > 0 && (

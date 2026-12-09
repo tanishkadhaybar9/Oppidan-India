@@ -77,3 +77,20 @@
 - [x] **Loading Indicators**: Route transitions show loading skeletons and action buttons show animated spinners during async operations.
 - [x] **Double-Submit Prevention**: All mutation buttons are disabled with spinner feedback during inflight submissions.
 - [x] **Security Sanitation**: Passwords and JWT tokens are excluded from all logging and API error responses.
+
+---
+
+## 3. RBAC Hardening & Multi-Tenant Security Test Suite (`apps/api/test-rbac-security.ts`)
+
+**Status**: Implemented (Pending execution against live PostgreSQL + Node.js runtime).
+
+Automated assertions cover:
+- Unauthenticated endpoint rejection (`401`).
+- First-time workspace registration (`POST /api/auth/register` → `201`, serializable transaction assigning `OWNER`), rejection of client-supplied `role`/`companyId` (`403`), and blocking duplicate registrations on existing companies (`409`).
+- Independent login and role verification for all 5 Pioneer Precision Works demo accounts (`OWNER`, `HR_ADMIN`, `SUPERVISOR`, `DEPARTMENT_MANAGER`, `EMPLOYEE`).
+- `OWNER` governance vs. cross-company isolation (`Company B`) and self-role-downgrade protection (`403`).
+- `HR_ADMIN` onboarding employee + operational `EMPLOYEE` login (`201`), single-account-per-employee enforcement (`409`), blocking `OWNER`/`HR_ADMIN` creation (`403`), and blocking unauthorized payroll finalization (`403`).
+- `DEPARTMENT_MANAGER` department boundary enforcement (`Production` vs `Quality Control`), leave recommendation without balance mutation, and `403` on payroll.
+- `SUPERVISOR` supervised-team scope for employees, tasks, and asset handovers vs `403` outside team/payroll/users.
+- `EMPLOYEE` self-service profile/payslips/tasks vs `403` on directory, other salaries/profiles, self role elevation, and cross-tenant resources.
+- Single-use hashed password reset token lifecycle, invalidation of pre-reset JWTs (`401`), and `AuditLog` secret redaction + `UNAUTHORIZED_ACCESS` capture.

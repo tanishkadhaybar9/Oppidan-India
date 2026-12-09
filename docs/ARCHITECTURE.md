@@ -70,27 +70,28 @@ Every primary domain model in the database (`Employee`, `Department`, `Designati
 - Queries are automatically scoped to the authenticated tenant's `companyId`.
 - Cross-company data leaks are prevented at the service and query layer.
 
-### 2.2 Authentication & Token Rotation
-1. **Access Tokens**: Short-lived JSON Web Tokens (JWT) containing `userId`, `companyId`, and `role`.
-2. **Refresh Tokens**: Cryptographically secure, rotating refresh tokens stored as `HttpOnly`, `SameSite=Lax/None`, `Secure` cookies.
-3. **Password Security**: Passwords salted and hashed with `bcryptjs` (work factor 10).
-4. **Data Sanitization**: Passwords, refresh tokens, and payment secrets are automatically redacted in the structured logging pipeline.
+### 2.2 Authentication, Workspace Onboarding & Token Rotation
+1. **First-Time Workspace Registration**: `POST /api/auth/register` runs in a `Serializable` Prisma transaction creating a new `Company`, initial `OWNER`, linked `Employee`, and `WORKSPACE_CREATED` audit record. Client-supplied `role`, `status`, or `companyId` fields are rejected (`403`/`400`), and duplicate company names are blocked (`409`) so existing companies must provision accounts internally.
+2. **Access Tokens**: Short-lived JSON Web Tokens (`JWT_ACCESS_SECRET`) carrying `userId`, `companyId`, and `role`; `authenticate` re-verifies account `ACTIVE` status, `passwordChangedAt`, and derives authoritative permissions and `ScopeContext` from PostgreSQL.
+3. **Refresh Tokens & CSRF**: Cryptographically hashed (`SHA-256`) rotating refresh tokens stored in `HttpOnly`, `SameSite` cookies alongside a double-submit `X-CSRF-Token` cookie for state-changing requests.
+4. **Password Security & Lockout**: Passwords hashed with `bcrypt`; repeated failed logins (`MAX_FAILED_LOGIN_ATTEMPTS`) trigger temporary lockout (`lockedUntil`), single-use hashed `PasswordResetToken` reset flows revoke prior sessions.
+5. **Account Provisioning**: `OWNER` provisions company accounts across all roles (`POST /api/users`); `HR_ADMIN` can onboard employees with linked operational credentials (`EMPLOYEE`, `SUPERVISOR`, `DEPARTMENT_MANAGER`) via `POST /api/employees` or `POST /api/employees/:id/provision-account`.
 
-### 2.3 Role-Based Access Control (RBAC) Matrix
+### 2.3 Role-Based Access Control (RBAC) & Scope Matrix
 
-| Module | OWNER | HR | MANAGER | SUPERVISOR | EMPLOYEE |
+Every protected endpoint denies by default via `requirePermission`/`requireAnyPermission` (`apps/api/src/permissions/permissions.ts`) and scopes database queries via `ScopeContext` (`apps/api/src/permissions/scope.ts`).
+
+| Module | OWNER (`COMPANY`) | HR_ADMIN (`COMPANY`) | DEPARTMENT_MANAGER (`DEPARTMENT`) | SUPERVISOR (`SUPERVISED`) | EMPLOYEE (`OWN`) |
 |---|:---:|:---:|:---:|:---:|:---:|
-| **Workspace Settings** | Full Access | View / Edit | Denied | Denied | Denied |
-| **User Management** | Full Access | View / Edit | Denied | Denied | Denied |
-| **System Diagnostics** | Full Access | Full Access | Denied | Denied | Denied |
-| **Employee Directory** | Full Access | Full Access | View / Team | View / Team | View Self |
-| **Attendance Punch** | Yes | Yes | Yes | Yes | Yes |
-| **Attendance Corrections**| Full Access | Approve / Reject | Review Team | Review Team | Submit Self |
-| **Leave Management** | Override | Final Sign-Off | Approve Team | Endorse Team | Apply / View Self |
-| **Hardware Assets** | Full Access | Allocate / Manage | View Allocated | View Allocated | View My Assets |
-| **Tasks & Reviews** | Full Access | Full Access | Assign / Review | Review / Assign | Update Assigned |
-| **Payroll Processing** | Full Access | Full Access | Denied | Denied | View Payslips |
-| **Audit Logs** | Full Access | View | Denied | Denied | Denied |
+| **Workspace Settings & Policies** | Full | View Only | Denied | Denied | Denied |
+| **User & Role Management** | Full | Provision Operational Employees | Denied | Denied | Denied |
+| **Audit Logs & Diagnostics** | Full | Denied | Denied | Denied | Denied |
+| **Employee Directory** | All Company | All Company | Assigned Dept | Supervised Team | Self (`/me`) |
+| **Attendance Punch & Logs** | All + Review | All + Approve | Assigned Dept | Supervised Team | Self + Request |
+| **Leave Management** | Monitor / Override | Final Approve & Config | Recommend to HR | Supervisor Stage | Self Apply / Cancel |
+| **Hardware Assets** | Full + Policies | View Company | View Dept | Handover/Return Team | My Assets |
+| **Tasks & Reviews** | All Company | Manage | Dept Tasks/Review | Team Updates/Review | Update Assigned |
+| **Payroll Processing** | Review & Finalize | Salary & Drafts | Denied | Denied | Own Finalized Payslips |
 
 ---
 
@@ -128,7 +129,8 @@ sequenceDiagram
     autonumber
     actor Emp as Employee
     actor Sup as Direct Supervisor
-    actor HR as HR Administrator
+    actor Mgr as Department Manager
+    actor HR as HR_ADMIN
     participant API as Express API
     participant DB as Neon PostgreSQL
 
@@ -137,12 +139,14 @@ sequenceDiagram
     API->>DB: Create LeaveRequest (status: PENDING_SUPERVISOR)
     API->>DB: Emit Notification to Supervisor
     
-    Sup->>API: PATCH /api/leave/requests/:id/approve
-    API->>DB: Update status -> PENDING_HR
-    API->>DB: Emit Notification to HR Team
+    Sup->>API: POST /api/leave/requests/:id/review
+    API->>DB: Advance to PENDING_MANAGER (or PENDING_HR)
+
+    Mgr->>API: POST /api/leave/requests/:id/review (recommend)
+    API->>DB: Record recommendation & forward to PENDING_HR (balances unchanged)
     
-    HR->>API: PATCH /api/leave/requests/:id/approve
-    API->>DB: Update status -> APPROVED
+    HR->>API: POST /api/leave/requests/:id/review (APPROVE)
+    API->>DB: Atomic status update -> APPROVED
     API->>DB: Deduct allocated balance & sync Attendance
     API->>DB: Emit Notification to Employee ("Leave Approved")
 ```

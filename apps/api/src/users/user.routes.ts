@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { authenticate } from "../middleware/authenticate.js";
-import { requirePermission } from "../middleware/authorize.js";
+import { requirePermission, requireAnyPermission } from "../middleware/authorize.js";
 import { Permission } from "../permissions/permissions.js";
 import * as userController from "./user.controller.js";
 
@@ -28,7 +28,7 @@ router.get(
 
 router.post(
   "/",
-  requirePermission(Permission.USER_MANAGE),
+  requireAnyPermission(Permission.USER_MANAGE, Permission.USER_PROVISION_OPERATIONAL),
   userController.createUser
 );
 

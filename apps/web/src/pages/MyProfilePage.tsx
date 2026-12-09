@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { User, Building2, Briefcase, Phone, MapPin, ShieldAlert, Save, Loader2, CheckCircle2 } from "lucide-react";
 import { PageContainer, PageHeader } from "../components/common";
+import { formatRoleLabel } from "../utils/roleLabels";
 import { apiClient } from "../services/api";
 import { useAuth } from "../hooks/useAuth";
 
@@ -130,7 +131,7 @@ export const MyProfilePage: React.FC = () => {
               </div>
               <div className="flex justify-between py-1.5">
                 <span className="text-[#77716e]">Assigned Role</span>
-                <span className="font-semibold text-[#f47b5b]">{user?.role}</span>
+                <span className="font-semibold text-[#f47b5b]">{formatRoleLabel(user?.role)}</span>
               </div>
             </div>
           </div>

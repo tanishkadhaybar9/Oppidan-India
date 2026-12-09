@@ -2,6 +2,7 @@ import type { Request, Response, NextFunction } from "express";
 import { EmployeeService } from "./employee.service.js";
 import {
   createEmployeeSchema,
+  provisionEmployeeAccountSchema,
   updateEmployeeSchema,
   updateOwnProfileSchema,
   deactivateEmployeeSchema,
@@ -97,6 +98,29 @@ export class EmployeeController {
       res.status(201).json({
         success: true,
         message: "Employee created successfully",
+        data: { employee },
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async provisionAccount(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const companyId = req.user!.companyId;
+      const employeeId = paramStr(req.params.id);
+      const validatedInput = provisionEmployeeAccountSchema.parse(req.body);
+
+      const employee = await EmployeeService.provisionEmployeeAccount(
+        companyId,
+        employeeId,
+        validatedInput,
+        req.user!
+      );
+
+      res.status(201).json({
+        success: true,
+        message: "Employee login account provisioned successfully",
         data: { employee },
       });
     } catch (error) {

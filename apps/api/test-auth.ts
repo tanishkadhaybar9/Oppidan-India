@@ -91,9 +91,26 @@ async function runTests() {
     const healthRes = await request("GET", "/api/health");
     assert(healthRes.status === 200 && healthRes.data.success === true, "Health endpoint responds 200 OK");
 
-    // 3. Public Self-Registration Disabled (prevents privileged role auto-grant)
-    console.log("\n--- PART 6 & 8: Registration & Provisioning Tests ---");
-    const pubRegRes = await request("POST", "/api/auth/register", {
+    // 3. First-Time Workspace Registration & Anti-Tampering Checks
+    console.log("\n--- PART 6 & 8: Workspace Registration & Provisioning Tests ---");
+
+    // Client-supplied role or companyId manipulation must be rejected
+    const tamperedRegRes = await request("POST", "/api/auth/register", {
+      name: "Tanishka Dhaybar",
+      companyName: testCompany,
+      email: testEmail,
+      password: testPassword,
+      confirmPassword: testPassword,
+      role: "HR_ADMIN",
+    });
+    assert(
+      tamperedRegRes.status === 403 && tamperedRegRes.data.success === false,
+      "Blocks client-supplied role tampering during registration (403)",
+      tamperedRegRes.data
+    );
+
+    // Valid new workspace bootstrap assigns OWNER automatically
+    const regRes = await request("POST", "/api/auth/register", {
       name: "Tanishka Dhaybar",
       companyName: testCompany,
       email: testEmail,
@@ -101,24 +118,27 @@ async function runTests() {
       confirmPassword: testPassword,
     });
     assert(
-      pubRegRes.status === 403 && pubRegRes.data.success === false,
-      "Blocks public self-registration from granting privileged OWNER role (403)",
-      pubRegRes.data
+      regRes.status === 201 &&
+        regRes.data.success === true &&
+        regRes.data.data?.user?.role === UserRole.OWNER,
+      "First-time workspace registration creates company and assigns OWNER (201)",
+      regRes.data
     );
+    userId = regRes.data.data?.user?.id || "";
 
-    // Provision test company & OWNER directly in DB for auth flow verification
-    const createdCompany = await prisma.company.create({ data: { name: testCompany } });
-    const createdOwner = await prisma.user.create({
-      data: {
-        name: "Test Owner",
-        email: testEmail,
-        passwordHash: await hashPassword(testPassword),
-        role: UserRole.OWNER,
-        status: UserStatus.ACTIVE,
-        companyId: createdCompany.id,
-      },
+    // Duplicate company registration must be blocked so existing companies cannot get extra users/owners
+    const dupCompRes = await request("POST", "/api/auth/register", {
+      name: "Second Registrant",
+      companyName: testCompany,
+      email: `second.${Date.now()}@oppidan.example.com`,
+      password: testPassword,
+      confirmPassword: testPassword,
     });
-    userId = createdOwner.id;
+    assert(
+      dupCompRes.status === 409 && dupCompRes.data.success === false,
+      "Blocks public self-registration against an existing company workspace (409)",
+      dupCompRes.data
+    );
 
     // 7. Login: Successful
     console.log("\n--- PART 6: Login Tests ---");

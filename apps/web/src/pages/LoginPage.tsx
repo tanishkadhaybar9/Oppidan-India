@@ -145,11 +145,19 @@ export const LoginPage: React.FC = () => {
           </AuthButton>
         </div>
 
-        <div className="pt-4 border-t border-[#eadbd2]/60 text-center text-xs text-[#77716e]">
-          Need an account?{" "}
-          <span className="text-[#252525] font-medium">
-            Contact your company Owner to provision your workspace credentials.
-          </span>
+        <div className="pt-4 border-t border-[#eadbd2]/60 text-center text-xs text-[#77716e] space-y-1.5">
+          <div>
+            Starting a new company?{" "}
+            <Link
+              to="/register"
+              className="text-[#f47b5b] font-semibold hover:text-[#e96849] transition-colors"
+            >
+              Create Workspace
+            </Link>
+          </div>
+          <div className="text-[11px] text-[#77716e]">
+            Existing employees receive credentials from their company Owner or HR Admin.
+          </div>
         </div>
       </form>
     </AuthLayout>

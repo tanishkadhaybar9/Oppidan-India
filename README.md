@@ -18,7 +18,7 @@ A production-grade, multi-tenant Employee and Resource Management System (ERMS) 
 | **Performance & Logging** | Structured sanitized logger, request latency profiler, error tracking ring buffer |
 | **Database & ORM** | PostgreSQL (Neon Serverless with TLS 1.3), Prisma ORM 6.19.3 |
 | **Backup & Recovery** | Neon Continuous WAL Archiving, Point-in-Time Recovery (PITR), Copy-on-Write branching |
-| **Authentication** | Dual-Token JWT (15-min access token + HttpOnly secure cookie refresh), Argon2/bcrypt |
+| **Authentication** | Dual-Token JWT (15-min access token + HttpOnly cookie refresh) + CSRF double-submit + bcrypt |
 | **Deployment** | Vercel (SPA Frontend with rewrite routing), Render (API Web Service), Neon (Database) |
 
 ---
@@ -97,44 +97,45 @@ A production-grade, multi-tenant Employee and Resource Management System (ERMS) 
 
 ## 🛡️ Role-Based Access Control (RBAC) Matrix
 
-| Capability | OWNER | HR | MANAGER | SUPERVISOR | EMPLOYEE |
+| Capability | OWNER | HR_ADMIN | DEPARTMENT_MANAGER | SUPERVISOR | EMPLOYEE |
 |---|:---:|:---:|:---:|:---:|:---:|
-| Organization Settings Edit | ✅ | ✅ | ❌ | ❌ | ❌ |
-| User & Role Management | ✅ | ✅ | ❌ | ❌ | ❌ |
-| Audit Logs Inspection | ✅ | ✅ | ❌ | ❌ | ❌ |
-| Monitoring & Diagnostics | ✅ | ✅ | ❌ | ❌ | ❌ |
-| Employee Master Management | ✅ | ✅ | View Only | View Only | Self Only |
-| Department / Designation Setup | ✅ | ✅ | ❌ | ❌ | ❌ |
-| Attendance Correction Approval | ✅ | ✅ | ❌ | ❌ | ❌ |
-| Leave Approval Queue | ✅ | ✅ | ✅ | ✅ | ❌ |
-| Task Assignment & Reviews | ✅ | ✅ | ✅ | ✅ | Self Only |
-| Salary Structure & Payroll Process | ✅ | ✅ | ❌ | ❌ | Self Payslips |
-| System Notifications | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Organization Settings & Policies | Full | View Only | ❌ | ❌ | ❌ |
+| User & Role Administration | Full | Operational Onboarding (`EMPLOYEE`, `SUPERVISOR`, `DEPARTMENT_MANAGER`) | ❌ | ❌ | ❌ |
+| Audit Logs & Diagnostics | ✅ | ❌ | ❌ | ❌ | ❌ |
+| Employee Master Management | All (Company) | All (Company) | Department Scope | Supervised Scope | Own Profile (`/profile`) |
+| Department / Designation Setup | Full | Read Depts / Manage Designations | Own Dept View | View Assigned | ❌ |
+| Shift Management & Assignments | Full | Authorized | Department Scope | View Assigned | Own Schedule |
+| Attendance Corrections | Review | Approve / Direct Correct | View Department | View Assigned | Request Own |
+| Leave Requests | Monitor & Override | Final Approval & Types/Balances | Recommend to HR | Supervisor Stage | Apply / Cancel Own |
+| Asset Management | Full & Policies | View & Reports | Department View | Assigned Team Handover/Return | Own Assets |
+| Task Assignment & Reviews | All (Company) | Create / Assign / View | Department Scope | Supervised Team Updates/Reviews | Own Tasks |
+| Payroll & Salary | Review & Finalize | Salary Structures & Drafts | ❌ | ❌ | Own Finalized Payslips |
+| Reports Hub | All Company | HR Reports & Exports | Department Reports | Team Reports | Own Records |
 
 ---
 
-## 🎬 Professional Demonstration Walkthrough
+## 🎬 Workspace Onboarding & Demo Workflows
 
-For demonstration purposes, verify workflows using these role-based flows:
+Demo Company: **Pioneer Precision Works Pvt. Ltd.**
 
-### 1. Executive & HR Workflow (`OWNER` or `HR`)
-1. **Login**: Navigate to `/login` and sign in.
-2. **Dashboard Overview**: Inspect organizational KPI summary cards, employee headcount, and attendance summaries.
-3. **Administration & Monitoring**:
-   - Navigate to `/settings/health` to view live API latency benchmarks, server uptime, and Neon database connection health.
-   - Navigate to `/settings/organization` to inspect company profile, working hours, and attendance policy settings.
-   - Navigate to `/settings/audit-logs` to inspect the append-only activity trail with expandable JSON metadata.
-4. **Payroll Processing**: Navigate to `/payroll/dashboard` -> `/payroll/process` to review automated salary calculations and batch payroll runs.
+| Role | Display Title | Name | Email |
+|---|---|---|---|
+| `OWNER` | Owner / Super Admin | Jayesh Chaudhari | `jayesh.chaudhari@pioneerworks.demo` |
+| `HR_ADMIN` | HR / Admin | Priya Sharma | `priya.sharma@pioneerworks.demo` |
+| `DEPARTMENT_MANAGER` | Department Manager | Sneha Kulkarni | `sneha.kulkarni@pioneerworks.demo` |
+| `SUPERVISOR` | Supervisor | Amit Patil | `amit.patil@pioneerworks.demo` |
+| `EMPLOYEE` | Employee | Rahul Deshmukh | `rahul.deshmukh@pioneerworks.demo` |
 
-### 2. Departmental Management Workflow (`MANAGER` or `SUPERVISOR`)
-1. **Attendance Oversight**: Navigate to `/attendance` to review clock-in statuses and approve missed punch corrections.
-2. **Leave Approvals**: Navigate to `/leave/approvals` to review subordinate leave requests with multi-stage approval buttons.
-3. **Task Reviews**: Navigate to `/tasks/reviews` to inspect completed tasks, request revisions, or grant approvals.
+### 1. First-Time Workspace Registration (`/register`)
+- A new tenant company registers on `/register` (Full Name, Company Name, Work Email, Password, Terms).
+- The server creates the `Company`, initial `OWNER` user, linked `Employee`, and `AuditLog` in a `Serializable` transaction. Duplicate company registrations and client-supplied `role`/`companyId` payloads are rejected (`409`/`403`).
 
-### 3. Employee Self-Service Workflow (`EMPLOYEE`)
-1. **Punch In / Out**: Navigate to `/attendance/my` to record live clock-in and clock-out timestamps.
-2. **Apply for Leave**: Navigate to `/leave/apply` to submit a leave request with remaining balance verification.
-3. **My Tasks & Payslips**: Navigate to `/tasks/my` to update assigned task statuses and `/payroll/my-payslips` to view and print official payslips.
+### 2. Owner & HR Provisioning (`OWNER` → `HR_ADMIN` → Operational Users)
+1. **Owner (`OWNER`)** manages company settings (`/settings/organization`), departments (`/departments`), audit logs (`/settings/audit-logs`), payroll finalization (`/payroll/history`), and user/role administration (`/settings/users`, including provisioning `HR_ADMIN`).
+2. **HR Admin (`HR_ADMIN`)** onboards employees (`/employees/new`), optionally provisioning & linking login credentials (`EMPLOYEE`, `SUPERVISOR`, `DEPARTMENT_MANAGER`), approves HR attendance/leave queues, and prepares salary structures & payroll drafts.
+3. **Department Manager (`DEPARTMENT_MANAGER`)** oversees their assigned department (`Production`), manages department shifts & tasks, and submits non-final leave recommendations to HR.
+4. **Supervisor (`SUPERVISOR`)** monitors supervised employees' attendance, team tasks, and asset handovers/returns.
+5. **Employee (`EMPLOYEE`)** accesses `/profile`, `/attendance/my`, `/leave/apply`, `/tasks/my`, `/assets/my`, and `/payroll/my-payslips`.
 
 ---
 
@@ -156,15 +157,15 @@ npm install
 
 ### 2. Environment Variables Configuration
 
-#### Backend (`apps/api/.env`):
+#### Backend (`apps/api/.env`, copied from `apps/api/.env.example`):
 ```env
 PORT=5000
 DATABASE_URL="postgresql://user:password@ep-sample.neon.tech/erms?sslmode=require"
-JWT_SECRET="your-super-secret-access-token-key"
+JWT_ACCESS_SECRET="your-super-secret-access-token-key"
 JWT_REFRESH_SECRET="your-super-secret-refresh-token-key"
-COOKIE_SECRET="your-cookie-secret-key"
 FRONTEND_URL="http://localhost:5173"
 NODE_ENV="development"
+DEMO_SEED_PASSWORD="your-dev-demo-password"
 ```
 
 #### Frontend (`apps/web/.env`):
@@ -172,14 +173,19 @@ NODE_ENV="development"
 VITE_API_BASE_URL="http://localhost:5000"
 ```
 
-### 3. Running Locally
+### 3. Migrations, Seed & Running Locally
 ```bash
-# Terminal 1: Backend
+# Migrate database, generate Prisma Client, and seed Pioneer Precision Works demo accounts
 cd apps/api
+npx prisma migrate deploy
+npx prisma generate
+npm run prisma:seed
+npm run test:rbac
 npm run dev
 
 # Terminal 2: Frontend
 cd apps/web
+npm run build
 npm run dev
 ```
 

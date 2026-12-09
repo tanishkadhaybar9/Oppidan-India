@@ -57,7 +57,17 @@ export interface HistoryEntry {
   changedBy?: { id: string; name: string } | null;
 }
 
+import type { UserRole, UserStatus } from "./auth";
+
 export interface EmployeeDetail extends EmployeeSummary {
+  userId?: string | null;
+  role?: string | null;
+  user?: {
+    id: string;
+    email: string;
+    role: UserRole;
+    status: UserStatus;
+  } | null;
   subordinates: Array<{ id: string; name: string; employeeCode: string }>;
   history: HistoryEntry[];
 }
@@ -80,6 +90,14 @@ export interface CreateEmployeePayload {
   designationId?: string;
   supervisorId?: string;
   joiningDate?: string;
+  createUserAccount?: boolean;
+  accountRole?: UserRole;
+  initialPassword?: string;
+}
+
+export interface ProvisionEmployeeAccountPayload {
+  role: UserRole;
+  initialPassword: string;
 }
 
 export interface UpdateEmployeePayload {

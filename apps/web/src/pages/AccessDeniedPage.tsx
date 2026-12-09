@@ -1,7 +1,8 @@
 import React from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { ShieldAlert, ArrowLeft, LayoutDashboard } from "lucide-react";
 import { useAuth } from "../hooks/useAuth";
+import { formatRoleLabel } from "../utils/roleLabels";
 
 interface AccessDeniedPageProps {
   requiredRoleLabel?: string;
@@ -10,6 +11,7 @@ interface AccessDeniedPageProps {
 export const AccessDeniedPage: React.FC<AccessDeniedPageProps> = ({ requiredRoleLabel }) => {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
 
   return (
     <div className="min-h-screen bg-[#fff7f2] flex items-center justify-center p-4">
@@ -24,17 +26,32 @@ export const AccessDeniedPage: React.FC<AccessDeniedPageProps> = ({ requiredRole
           You do not have permission to access this resource or module.
         </p>
         {user && (
-          <div className="bg-[#fff7f2] border border-[#eadbd2] rounded-xl p-3 text-xs text-[#77716e] mb-6 space-y-1">
-            <div>
-              Signed in as <span className="font-semibold text-[#252525]">{user.name}</span>
+          <div className="bg-[#fff7f2] border border-[#eadbd2] rounded-xl p-3.5 text-xs text-[#77716e] mb-6 space-y-1.5 text-left">
+            <div className="flex justify-between gap-2">
+              <span>Signed in as:</span>
+              <span className="font-semibold text-[#252525]">{user.name}</span>
             </div>
-            <div>
-              Assigned Role:{" "}
-              <span className="font-semibold text-[#f47b5b]">{user.role}</span>
+            <div className="flex justify-between gap-2">
+              <span>Current Role:</span>
+              <span className="font-semibold text-[#f47b5b]">
+                {formatRoleLabel(user.role)} ({user.role})
+              </span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span>Requested Page:</span>
+              <code className="font-mono text-[#252525] bg-white px-1.5 py-0.5 rounded border border-[#eadbd2]">
+                {location.pathname}
+              </code>
             </div>
             {requiredRoleLabel && (
-              <div>
-                Required Access: <span className="font-semibold text-[#252525]">{requiredRoleLabel}</span>
+              <div className="flex justify-between gap-2 pt-1 border-t border-[#eadbd2]/60">
+                <span>Required Role(s):</span>
+                <span className="font-semibold text-[#252525] text-right">
+                  {requiredRoleLabel
+                    .split(",")
+                    .map((r) => formatRoleLabel(r.trim()))
+                    .join(", ")}
+                </span>
               </div>
             )}
           </div>
@@ -52,7 +69,7 @@ export const AccessDeniedPage: React.FC<AccessDeniedPageProps> = ({ requiredRole
             className="flex-1 py-2.5 px-4 rounded-xl text-xs font-semibold text-white bg-[#f47b5b] hover:bg-[#e96849] transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <LayoutDashboard className="w-4 h-4" />
-            <span>My Dashboard</span>
+            <span>Return to Dashboard</span>
           </button>
         </div>
       </div>

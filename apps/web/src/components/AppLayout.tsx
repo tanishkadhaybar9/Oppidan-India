@@ -39,6 +39,7 @@ import {
 import { useAuth } from "../context/AuthContext";
 import type { UserRole } from "../types/auth";
 import { NotificationBell } from "./NotificationBell";
+import { formatRoleLabel } from "../utils/roleLabels";
 
 interface NavItem {
   label: string;
@@ -553,7 +554,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
             <div className="flex items-center gap-3">
               <NotificationBell />
               <span className="text-[10px] font-semibold uppercase tracking-wider bg-[#fff0e8] text-[#f47b5b] px-2.5 py-0.5 rounded-full border border-[#eadbd2]">
-                {user?.role || "EMPLOYEE"}
+                {formatRoleLabel(user?.role)}
               </span>
             </div>
           </div>

@@ -135,9 +135,23 @@ export async function createUser(
 ) {
   const payload = createUserSchema.parse(rawPayload);
 
-  // Only OWNER may create users (also enforced by route permission USER_MANAGE)
-  if (adminUser && adminUser.role !== UserRole.OWNER) {
-    throw httpError("Forbidden: Only the company Owner can create user accounts.", 403);
+  // OWNER can create any permitted company role; HR_ADMIN may provision only operational roles
+  if (adminUser) {
+    if (adminUser.role === UserRole.HR_ADMIN) {
+      const hrAllowedRoles: UserRole[] = [
+        UserRole.EMPLOYEE,
+        UserRole.SUPERVISOR,
+        UserRole.DEPARTMENT_MANAGER,
+      ];
+      if (!hrAllowedRoles.includes(payload.role)) {
+        throw httpError(
+          "Forbidden: HR Admin can only provision EMPLOYEE, SUPERVISOR, or DEPARTMENT_MANAGER accounts.",
+          403
+        );
+      }
+    } else if (adminUser.role !== UserRole.OWNER) {
+      throw httpError("Forbidden: You are not authorized to provision user accounts.", 403);
+    }
   }
 
   const existing = await prisma.user.findUnique({

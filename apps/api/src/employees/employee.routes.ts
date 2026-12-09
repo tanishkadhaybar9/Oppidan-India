@@ -32,6 +32,11 @@ router.get(
 
 // HR / Owner management mutations
 router.post("/", requirePermission(Permission.EMPLOYEE_CREATE), EmployeeController.create);
+router.post(
+  "/:id/provision-account",
+  requireAnyPermission(Permission.USER_MANAGE, Permission.USER_PROVISION_OPERATIONAL),
+  EmployeeController.provisionAccount
+);
 router.patch("/:id", requirePermission(Permission.EMPLOYEE_UPDATE), EmployeeController.update);
 router.patch(
   "/:id/deactivate",

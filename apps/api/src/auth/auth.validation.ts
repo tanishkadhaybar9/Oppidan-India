@@ -33,6 +33,7 @@ export const registerSchema = z
       .regex(passwordRegex, passwordRuleMessage),
     confirmPassword: z.string().min(1, "Confirm password is required"),
   })
+  .strict()
   .refine((data) => data.password === data.confirmPassword, {
     message: "Passwords do not match",
     path: ["confirmPassword"],
@@ -67,6 +68,7 @@ export const resetPasswordSchema = z
       .regex(passwordRegex, passwordRuleMessage),
     confirmPassword: z.string().min(1, "Confirm password is required"),
   })
+  .strict()
   .refine((data) => data.password === data.confirmPassword, {
     message: "Passwords do not match",
     path: ["confirmPassword"],

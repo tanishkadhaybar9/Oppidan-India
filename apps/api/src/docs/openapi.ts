@@ -69,10 +69,14 @@ export const openApiSpec = {
     "/api/auth/register": {
       post: {
         tags: ["Authentication"],
-        summary: "Public self-registration (disabled — returns 403)",
+        summary: "Register a new company workspace and bootstrap its initial OWNER",
         security: [],
         responses: {
-          "403": { description: "Public self-registration disabled to prevent privileged role escalation" },
+          "201": { description: "Company and initial OWNER created; session cookies issued" },
+          "400": { description: "Validation failed or unexpected fields supplied" },
+          "403": { description: "Client attempted role or companyId manipulation" },
+          "409": { description: "Email or company workspace already exists" },
+          "429": { description: "Registration rate limited" },
         },
       },
     },

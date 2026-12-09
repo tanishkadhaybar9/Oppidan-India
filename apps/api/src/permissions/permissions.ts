@@ -10,6 +10,7 @@ export enum Permission {
   // Users & Roles
   USER_READ = "user:read",
   USER_MANAGE = "user:manage",
+  USER_PROVISION_OPERATIONAL = "user:provision:operational",
   USER_ROLE_MANAGE = "user:role:manage",
   ROLE_READ = "role:read",
 
@@ -158,6 +159,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     Permission.COMPANY_POLICIES_MANAGE,
     Permission.USER_READ,
     Permission.USER_MANAGE,
+    Permission.USER_PROVISION_OPERATIONAL,
     Permission.USER_ROLE_MANAGE,
     Permission.ROLE_READ,
 
@@ -260,6 +262,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
     Permission.COMPANY_POLICIES_READ,
 
     // Employees, Departments (Read), Designations (Manage)
+    Permission.USER_PROVISION_OPERATIONAL,
     Permission.EMPLOYEE_CREATE,
     Permission.EMPLOYEE_READ,
     Permission.EMPLOYEE_READ_OWN,

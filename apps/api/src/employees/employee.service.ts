@@ -1,11 +1,12 @@
 import prisma from "../lib/prisma.js";
 import type {
   CreateEmployeeInput,
+  ProvisionEmployeeAccountInput,
   UpdateEmployeeInput,
   UpdateOwnProfileInput,
   ListEmployeesQuery,
 } from "./employee.validation.js";
-import { EmploymentStatus } from "../generated/prisma/client.js";
+import { EmploymentStatus, UserRole, UserStatus } from "../generated/prisma/client.js";
 import {
   type ScopeContext,
   getScopedEmployeeIdFilter,
@@ -13,6 +14,28 @@ import {
 } from "../permissions/scope.js";
 import { logAudit } from "../audit/audit.service.js";
 import { resolveEmployeeForUser } from "../utils/resolveEmployee.js";
+import { hashPassword } from "../utils/password.js";
+
+const HR_ALLOWED_PROVISION_ROLES: UserRole[] = [
+  UserRole.EMPLOYEE,
+  UserRole.SUPERVISOR,
+  UserRole.DEPARTMENT_MANAGER,
+];
+
+function assertCanProvisionRole(actorRole: string, targetRole: UserRole) {
+  if (actorRole === UserRole.OWNER) return;
+  if (actorRole === UserRole.HR_ADMIN) {
+    if (!HR_ALLOWED_PROVISION_ROLES.includes(targetRole)) {
+      throw httpError(
+        "Forbidden: HR Admin can only provision EMPLOYEE, SUPERVISOR, or DEPARTMENT_MANAGER accounts.",
+        403,
+        "FORBIDDEN"
+      );
+    }
+    return;
+  }
+  throw httpError("Forbidden: You are not authorized to provision user accounts.", 403, "FORBIDDEN");
+}
 
 function httpError(message: string, statusCode: number, code?: string) {
   const err = new Error(message) as Error & { statusCode: number; code?: string };
@@ -185,6 +208,17 @@ export class EmployeeService {
         designation: { select: { id: true, name: true } },
         supervisor: { select: { id: true, name: true, employeeCode: true } },
         subordinates: { select: { id: true, name: true, employeeCode: true } },
+        user:
+          scopeCtx.scope === "COMPANY"
+            ? {
+                select: {
+                  id: true,
+                  email: true,
+                  role: true,
+                  status: true,
+                },
+              }
+            : false,
         history:
           scopeCtx.scope === "COMPANY"
             ? {
@@ -250,17 +284,74 @@ export class EmployeeService {
       }
     }
 
-    const linkedUser = await prisma.user.findFirst({
-      where: { email: input.email, companyId },
-      select: { id: true, role: true },
-    });
+    let existingLinkedUser: { id: string; role: UserRole } | null = null;
+    let newAccountHash: string | null = null;
+    let newAccountRole: UserRole | null = null;
+    let newAccountRoleId: string | null = null;
+
+    if (input.createUserAccount) {
+      const requestedRole = (input.accountRole || UserRole.EMPLOYEE) as UserRole;
+      assertCanProvisionRole(actor.role, requestedRole);
+
+      const userConflict = await prisma.user.findUnique({
+        where: { email: input.email },
+        select: { id: true },
+      });
+      if (userConflict) {
+        throw httpError("A login account with this email address already exists.", 409, "CONFLICT");
+      }
+
+      newAccountHash = await hashPassword(input.initialPassword!);
+      newAccountRole = requestedRole;
+      const roleRec = await prisma.role.findUnique({
+        where: { code: requestedRole },
+        select: { id: true },
+      });
+      newAccountRoleId = roleRec?.id ?? null;
+    } else {
+      const candidateUser = await prisma.user.findFirst({
+        where: { email: input.email, companyId },
+        select: { id: true, role: true },
+      });
+      if (candidateUser) {
+        const alreadyLinked = await prisma.employee.findFirst({
+          where: { userId: candidateUser.id, companyId },
+          select: { id: true },
+        });
+        if (!alreadyLinked) {
+          existingLinkedUser = candidateUser;
+        }
+      }
+    }
 
     const employee = await prisma.$transaction(async (tx) => {
+      let userIdToLink: string | null = existingLinkedUser?.id ?? null;
+      let roleToStore: string = existingLinkedUser?.role
+        ? String(existingLinkedUser.role)
+        : "EMPLOYEE";
+
+      if (input.createUserAccount && newAccountHash && newAccountRole) {
+        const provisionedUser = await tx.user.create({
+          data: {
+            companyId,
+            name: input.name,
+            email: input.email,
+            passwordHash: newAccountHash,
+            role: newAccountRole,
+            roleId: newAccountRoleId,
+            status: UserStatus.ACTIVE,
+          },
+          select: { id: true, role: true },
+        });
+        userIdToLink = provisionedUser.id;
+        roleToStore = String(provisionedUser.role);
+      }
+
       const created = await tx.employee.create({
         data: {
           companyId,
-          userId: linkedUser?.id ?? null,
-          role: linkedUser?.role ? String(linkedUser.role) : "EMPLOYEE",
+          userId: userIdToLink,
+          role: roleToStore,
           name: input.name,
           email: input.email,
           employeeCode: input.employeeCode,
@@ -285,6 +376,7 @@ export class EmployeeService {
           department: { select: { id: true, name: true } },
           designation: { select: { id: true, name: true } },
           supervisor: { select: { id: true, name: true, employeeCode: true } },
+          user: { select: { id: true, email: true, role: true, status: true } },
         },
       });
 
@@ -319,15 +411,120 @@ export class EmployeeService {
       action: "CREATE",
       module: "EMPLOYEE",
       recordId: employee.id,
-      description: `Created employee "${employee.name}" (${employee.employeeCode})`,
+      description: `Created employee "${employee.name}" (${employee.employeeCode})${
+        input.createUserAccount ? ` and provisioned ${newAccountRole} login account` : ""
+      }`,
       details: {
         employeeCode: employee.employeeCode,
         departmentId: employee.departmentId,
         designationId: employee.designationId,
+        provisionedUserAccount: Boolean(input.createUserAccount),
+        provisionedRole: newAccountRole,
       },
     });
 
     return employee;
+  }
+
+  /**
+   * Provision and link a login account for an existing company employee who has none yet.
+   * Ensures 1-to-1 user-employee integrity and enforces HR role limits.
+   */
+  static async provisionEmployeeAccount(
+    companyId: string,
+    employeeId: string,
+    input: ProvisionEmployeeAccountInput,
+    actor: { id: string; name: string; email: string; role: string }
+  ) {
+    const requestedRole = input.role as UserRole;
+    assertCanProvisionRole(actor.role, requestedRole);
+
+    const employee = await prisma.employee.findFirst({
+      where: { id: employeeId, companyId },
+      select: { id: true, name: true, email: true, userId: true, status: true },
+    });
+
+    if (!employee) {
+      throw httpError("Employee not found.", 404, "NOT_FOUND");
+    }
+
+    if (employee.userId) {
+      throw httpError(
+        "This employee already has a linked login account.",
+        409,
+        "CONFLICT"
+      );
+    }
+
+    if (employee.status === EmploymentStatus.INACTIVE || employee.status === EmploymentStatus.TERMINATED) {
+      throw httpError(
+        "Cannot provision login access for an inactive or terminated employee.",
+        400
+      );
+    }
+
+    const emailConflict = await prisma.user.findUnique({
+      where: { email: employee.email.toLowerCase() },
+      select: { id: true },
+    });
+    if (emailConflict) {
+      throw httpError(
+        "A user account with this employee's email already exists.",
+        409,
+        "CONFLICT"
+      );
+    }
+
+    const passwordHash = await hashPassword(input.initialPassword);
+    const roleRec = await prisma.role.findUnique({
+      where: { code: requestedRole },
+      select: { id: true },
+    });
+
+    const updatedEmployee = await prisma.$transaction(async (tx) => {
+      const user = await tx.user.create({
+        data: {
+          companyId,
+          name: employee.name,
+          email: employee.email.toLowerCase(),
+          passwordHash,
+          role: requestedRole,
+          roleId: roleRec?.id ?? null,
+          status: UserStatus.ACTIVE,
+        },
+        select: { id: true, role: true },
+      });
+
+      return tx.employee.update({
+        where: { id: employee.id },
+        data: { userId: user.id, role: String(user.role) },
+        include: {
+          department: { select: { id: true, name: true } },
+          designation: { select: { id: true, name: true } },
+          supervisor: { select: { id: true, name: true, employeeCode: true } },
+          user: { select: { id: true, email: true, role: true, status: true } },
+        },
+      });
+    });
+
+    await logAudit({
+      companyId,
+      userId: actor.id,
+      userName: actor.name,
+      userEmail: actor.email,
+      userRole: actor.role,
+      action: "USER_PROVISIONED",
+      module: "USER",
+      recordId: updatedEmployee.userId || updatedEmployee.id,
+      description: `Provisioned ${requestedRole} login account for employee "${employee.name}" (${employee.email})`,
+      details: {
+        employeeId: employee.id,
+        userId: updatedEmployee.userId,
+        role: requestedRole,
+      },
+    });
+
+    return updatedEmployee;
   }
 
   /**

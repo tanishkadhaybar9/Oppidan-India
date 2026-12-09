@@ -11,7 +11,7 @@ import type {
 
 export const authService = {
   /**
-   * Public registration (disabled on server; returns 403).
+   * Register a new company workspace and initialize its first OWNER account.
    */
   async register(payload: RegisterPayload): Promise<AuthResponseData> {
     const response = await apiClient<AuthResponseData>("/api/auth/register", {
@@ -20,8 +20,15 @@ export const authService = {
       skipAuth: true,
     });
 
+    if (response.data?.accessToken) {
+      setAccessToken(response.data.accessToken);
+    }
+    if (response.data?.csrfToken) {
+      setCsrfToken(response.data.csrfToken);
+    }
+
     if (!response.data) {
-      throw new Error(response.message || "Public registration is disabled");
+      throw new Error(response.message || "Failed to create company workspace");
     }
 
     return response.data;

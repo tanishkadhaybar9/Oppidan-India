@@ -10,8 +10,9 @@ import {
   verifyRefreshToken,
   hashToken,
 } from "../utils/jwt.js";
-import { UserRole, UserStatus } from "../generated/prisma/client.js";
+import { Prisma, UserRole, UserStatus, EmploymentStatus } from "../generated/prisma/client.js";
 import type {
+  RegisterInput,
   LoginInput,
   AuthSessionResult,
   SafeUser,
@@ -107,6 +108,141 @@ export class AuthService {
       accessToken,
       refreshToken,
     };
+  }
+
+  /**
+   * Register a brand-new company workspace and its initial OWNER in a serializable transaction.
+   * Rejects duplicate company workspaces so existing companies must use controlled provisioning.
+   */
+  static async register(input: RegisterInput, meta?: ClientMeta): Promise<AuthSessionResult> {
+    const normalizedEmail = input.email.trim().toLowerCase();
+    const trimmedCompanyName = input.companyName.trim();
+    const trimmedName = input.name.trim();
+    const passwordHash = await hashPassword(input.password);
+
+    let createdResult: {
+      user: {
+        id: string;
+        name: string;
+        email: string;
+        role: UserRole;
+        status: UserStatus;
+        companyId: string;
+        createdAt: Date;
+        updatedAt: Date;
+      };
+      company: { id: string; name: string };
+      employee: { id: string; departmentId: string | null };
+    };
+
+    try {
+      createdResult = await prisma.$transaction(
+        async (tx) => {
+          const existingUser = await tx.user.findUnique({
+            where: { email: normalizedEmail },
+            select: { id: true },
+          });
+          if (existingUser) {
+            const error = new Error("An account with this email address already exists");
+            (error as unknown as { statusCode: number }).statusCode = 409;
+            throw error;
+          }
+
+          const existingCompany = await tx.company.findFirst({
+            where: { name: { equals: trimmedCompanyName, mode: "insensitive" } },
+            select: { id: true },
+          });
+          if (existingCompany) {
+            const error = new Error(
+              "A workspace with this company name already exists. Additional accounts must be provisioned by your company Owner or HR Admin."
+            );
+            (error as unknown as { statusCode: number }).statusCode = 409;
+            throw error;
+          }
+
+          const ownerRole = await tx.role.findUnique({
+            where: { code: UserRole.OWNER },
+            select: { id: true },
+          });
+
+          const company = await tx.company.create({
+            data: { name: trimmedCompanyName },
+            select: { id: true, name: true },
+          });
+
+          const user = await tx.user.create({
+            data: {
+              name: trimmedName,
+              email: normalizedEmail,
+              passwordHash,
+              role: UserRole.OWNER,
+              roleId: ownerRole?.id ?? null,
+              status: UserStatus.ACTIVE,
+              companyId: company.id,
+            },
+          });
+
+          const employee = await tx.employee.create({
+            data: {
+              companyId: company.id,
+              userId: user.id,
+              name: user.name,
+              email: user.email,
+              employeeCode: "EMP-0001",
+              role: "OWNER",
+              status: EmploymentStatus.ACTIVE,
+            },
+            select: { id: true, departmentId: true },
+          });
+
+          await tx.auditLog.create({
+            data: {
+              companyId: company.id,
+              userId: user.id,
+              userName: user.name,
+              userEmail: user.email,
+              userRole: user.role,
+              action: "WORKSPACE_CREATED",
+              module: "AUTH",
+              recordId: company.id,
+              description: `Workspace "${company.name}" created with initial OWNER "${user.email}"`,
+              details: {
+                companyId: company.id,
+                ownerUserId: user.id,
+                employeeId: employee.id,
+              },
+              ipAddress: meta?.ipAddress || null,
+              userAgent: meta?.userAgent || null,
+            },
+          });
+
+          return { user, company, employee };
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+      );
+    } catch (err: unknown) {
+      const prismaErr = err as { code?: string; statusCode?: number };
+      if (!prismaErr?.statusCode && (prismaErr?.code === "P2002" || prismaErr?.code === "P2034")) {
+        const conflict = new Error(
+          "Workspace or email registration conflicted with an existing or concurrent request."
+        );
+        (conflict as unknown as { statusCode: number }).statusCode = 409;
+        throw conflict;
+      }
+      throw err;
+    }
+
+    const safeUser = this.toSafeUser({
+      ...createdResult.user,
+      company: { name: createdResult.company.name },
+      employee: {
+        id: createdResult.employee.id,
+        departmentId: createdResult.employee.departmentId,
+        department: null,
+      },
+    });
+
+    return this.createSession(safeUser, meta);
   }
 
   /**

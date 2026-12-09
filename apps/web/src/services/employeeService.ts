@@ -4,6 +4,7 @@ import type {
   EmployeeDetail,
   EmployeeSummary,
   CreateEmployeePayload,
+  ProvisionEmployeeAccountPayload,
   UpdateEmployeePayload,
   HistoryEntry,
   Department,
@@ -45,6 +46,16 @@ export async function createEmployee(
   data: CreateEmployeePayload
 ): Promise<ApiResponse<{ employee: EmployeeDetail }>> {
   return apiClient<{ employee: EmployeeDetail }>("/api/employees", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function provisionEmployeeAccount(
+  id: string,
+  data: ProvisionEmployeeAccountPayload
+): Promise<ApiResponse<{ employee: EmployeeDetail }>> {
+  return apiClient<{ employee: EmployeeDetail }>(`/api/employees/${id}/provision-account`, {
     method: "POST",
     body: JSON.stringify(data),
   });
