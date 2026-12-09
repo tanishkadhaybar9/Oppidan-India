@@ -5,7 +5,6 @@ import {
   Users,
   Umbrella,
   Clock,
-  Building2,
   CheckCircle,
   AlertCircle,
   ChevronRight,
@@ -96,10 +95,10 @@ export const DashboardPage: React.FC = () => {
     try {
       const todayStr = new Date().toISOString().split("T")[0]!;
       const [todayRes, balRes, holRes, reqRes] = await Promise.all([
-        getTodayAttendance().catch(() => ({ data: { attendance: null } })),
-        getMyLeaveBalances().catch(() => ({ data: [] })),
-        listHolidays(new Date().getFullYear()).catch(() => ({ data: [] })),
-        listLeaveRequests({ limit: 5 }).catch(() => ({ data: { requests: [] } })),
+        getTodayAttendance().catch(() => null),
+        getMyLeaveBalances().catch(() => null),
+        listHolidays(new Date().getFullYear()).catch(() => null),
+        listLeaveRequests({ limit: 5 }).catch(() => null),
       ]);
 
       if (todayRes?.data?.attendance) setTodayAttendance(todayRes.data.attendance);
@@ -115,10 +114,8 @@ export const DashboardPage: React.FC = () => {
 
       if (isManagement) {
         const [empRes, attRes, approvalRes, assetRes, taskRes] = await Promise.all([
-          listEmployees({ limit: 1 }).catch(() => ({ data: { pagination: { total: 0 } } })),
-          getDailyAttendance({ date: todayStr }).catch(() => ({
-            data: { summary: { present: 0, late: 0, absent: 0, onLeave: 0, notClockedOut: 0 } },
-          })),
+          listEmployees({ limit: 1 }).catch(() => null),
+          getDailyAttendance({ date: todayStr }).catch(() => null),
           listLeaveRequests({
             status: isOwnerOrHr
               ? "PENDING_HR"
@@ -126,9 +123,9 @@ export const DashboardPage: React.FC = () => {
               ? "PENDING_MANAGER"
               : "PENDING_SUPERVISOR",
             limit: 1,
-          }).catch(() => ({ data: { total: 0 } })),
-          getAssetSummary().catch(() => ({ data: { total: 0, assigned: 0, available: 0, underMaintenance: 0 } })),
-          getTaskSummary().catch(() => ({ data: { total: 0, inProgress: 0, underReview: 0, completed: 0, overdue: 0 } })),
+          }).catch(() => null),
+          getAssetSummary().catch(() => null),
+          getTaskSummary().catch(() => null),
         ]);
 
         if (empRes?.data?.pagination?.total !== undefined) {
@@ -165,16 +162,14 @@ export const DashboardPage: React.FC = () => {
         }
 
         if (isOwnerOrHr || isManager) {
-          const deptRes = await listDepartments().catch(() => ({ data: { departments: [] } }));
+          const deptRes = await listDepartments().catch(() => null);
           if (deptRes?.data?.departments) {
             setTotalDepartments(deptRes.data.departments.length);
           }
         }
 
         if (isOwnerOrHr) {
-          const payRes = await getPayrollSummary().catch(() => ({
-            data: { processedPayrolls: 0, pendingPayrolls: 0, paidPayrolls: 0, totalNetPayroll: 0 },
-          }));
+          const payRes = await getPayrollSummary().catch(() => null);
           if (payRes?.data) {
             setPayrollStats({
               processedPayrolls: payRes.data.processedPayrolls || 0,
@@ -187,13 +182,13 @@ export const DashboardPage: React.FC = () => {
       } else {
         // EMPLOYEE self-service metrics
         const [myAssetRes, myTaskRes, myPayslipRes] = await Promise.all([
-          getMyAssets().catch(() => ({ data: { currentAssets: [] } })),
-          getMyTasks({ limit: 5 }).catch(() => ({ data: { total: 0 } })),
-          getMyPayslips().catch(() => ({ data: [] })),
+          getMyAssets().catch(() => null),
+          getMyTasks({ limit: 5 }).catch(() => null),
+          getMyPayslips().catch(() => null),
         ]);
         setMyAssetsCount(myAssetRes?.data?.currentAssets?.length || 0);
         setMyTasksCount(myTaskRes?.data?.total || 0);
-        setMyPayslipsCount(Array.isArray(myPayslipRes?.data) ? myPayslipRes.data.length : 0);
+        setMyPayslipsCount(myPayslipRes?.data?.payslips?.length || 0);
       }
     } catch (err) {
       console.error("Dashboard data load error:", err);
