@@ -13,7 +13,7 @@ export function getCsrfCookieOptions() {
   return {
     httpOnly: false, // Readable by frontend JS to echo in X-CSRF-Token header
     secure: isProduction,
-    sameSite: isProduction ? ("strict" as const) : ("lax" as const),
+    sameSite: isProduction ? ("none" as const) : ("lax" as const),
     path: "/",
     maxAge: 7 * 24 * 60 * 60 * 1000,
   };
@@ -41,10 +41,11 @@ export function csrfProtection(req: Request, res: Response, next: NextFunction):
     return;
   }
 
-  // Exempt pre-session public endpoints
+  // Exempt pre-session public endpoints and refresh (cross-site reloads cannot read API's csrf cookie)
   const exemptPaths = [
     "/api/auth/login",
     "/api/auth/register",
+    "/api/auth/refresh",
     "/api/auth/forgot-password",
     "/api/auth/reset-password",
   ];

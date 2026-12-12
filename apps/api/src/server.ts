@@ -29,6 +29,9 @@ import { openApiSpec } from "./docs/openapi.js";
 const app = express();
 const PORT = process.env.PORT || 5000;
 const FRONTEND_URL = process.env.FRONTEND_URL || "http://localhost:5173";
+const allowedFrontendOrigins = FRONTEND_URL.split(",")
+  .map((url) => url.trim().replace(/\/$/, ""))
+  .filter(Boolean);
 
 // Security headers with Helmet
 app.use(
@@ -37,17 +40,19 @@ app.use(
   })
 );
 
-// CORS with credentials support (Supports dynamic localhost ports & configured frontend URL)
+// CORS with credentials support (Supports dynamic localhost ports, Render, Vercel & configured frontend URLs)
 app.use(
   cors({
     origin: (origin, callback) => {
       // Allow requests with no origin (like curl, Postman, mobile apps, server-to-server)
       if (!origin) return callback(null, true);
 
+      const normalizedOrigin = origin.replace(/\/$/, "");
       const isAllowed =
-        origin === FRONTEND_URL ||
-        /^https:\/\/.*\.vercel\.app$/.test(origin) ||
-        /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+        allowedFrontendOrigins.includes(normalizedOrigin) ||
+        /^https:\/\/.*\.onrender\.com$/.test(normalizedOrigin) ||
+        /^https:\/\/.*\.vercel\.app$/.test(normalizedOrigin) ||
+        /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(normalizedOrigin);
 
       if (isAllowed) {
         return callback(null, true);

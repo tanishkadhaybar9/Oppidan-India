@@ -5,9 +5,11 @@
   "main": "src/server.ts",
   "scripts": {
     "dev": "tsx watch src/server.ts",
+    "dev:staging": "USE_STAGING_DB=true tsx watch src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
     "prisma:seed": "tsx prisma/seed.ts",
+    "prisma:seed:pioneer": "tsx prisma/seed-pioneer.ts",
     "test": "tsx test-auth.ts",
     "test:rbac": "tsx test-rbac-security.ts",
     "test:week2": "tsx test-week2.ts",

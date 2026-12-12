@@ -21,7 +21,7 @@ function getCookieOptions() {
   return {
     httpOnly: true,
     secure: isProduction,
-    sameSite: isProduction ? ("strict" as const) : ("lax" as const),
+    sameSite: isProduction ? ("none" as const) : ("lax" as const),
     path: "/api/auth",
     maxAge: COOKIE_MAX_AGE_MS,
   };
